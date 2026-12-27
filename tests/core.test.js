@@ -1,0 +1,117 @@
+// node --test tests/
+const test = require('node:test'), A = require('node:assert/strict'), C = require('../core.js');
+const T = '2026-12-27', E = x => x * 100;
+const S = () => { const s = C.blank(); s.accounts[0].opening = E(1000); s.accounts[1].opening = E(9000); s.accounts[2].opening = 0; return s; };
+const av = s => C.available(s, T);
+
+test('AC-001/002/005 رصيد افتتاحي ودخل ومصروف', () => {
+  const s = S(); A.equal(C.balances(s).cib, E(9000));
+  C.post(s, { type: 'income', amount: E(500), date: T, accountId: 'cib' }); A.equal(C.balances(s).cib, E(9500));
+  C.post(s, { type: 'expense', amount: E(200), date: T, accountId: 'cib', cat: 'food' }); A.equal(C.balances(s).cib, E(9300));
+});
+test('AC-003/004 المرتب المتوقع', () => {
+  const s = S(), b = av(s);
+  s.incomes.push({ id: 'sal', name: 'المرتب', kind: 'salary', amount: E(12000), freq: 'month', first: '2026-12-25', accountId: 'cib' });
+  A.equal(av(s).total, b.total); A.equal(av(s).avail, b.avail);
+  A.equal(av(s).window.salary, '2027-01-25');
+  const d = { type: 'income', amount: E(12000), date: T, accountId: 'cib', cat: 'salary', link: { kind: 'income', id: 'sal', n: 0 } };
+  C.post(s, d); A.throws(() => C.post(s, d)); A.equal(C.balances(s).cib, E(21000));
+});
+test('AC-006/015 التحويل', () => {
+  const s = S(); C.post(s, { type: 'transfer', amount: E(300), fee: E(5), date: T, accountId: 'cib', toAccountId: 'vf' });
+  const b = C.balances(s); A.equal(b.cib, E(8695)); A.equal(b.vf, E(300));
+  const r = C.report(s); A.equal(r.income, 0); A.equal(r.expense, E(5)); A.deepEqual(r.byCat, { fees: E(5) });
+});
+test('AC-007/008/020 الالتزامات والمتاح', () => {
+  const s = S();
+  s.plans.push({ id: 'p', item: 'موبايل', installment: E(2000), count: 3, first: '2026-12-31', freq: 'month', accountId: 'cib' });
+  s.gams.push({ id: 'g', name: 'جمعية', share: E(1500), count: 10, first: '2026-12-01', freq: 'month', turn: 3, paidBefore: 0, accountId: 'cash' });
+  // مفيش مرتب: 30 يوم => 26 يناير: قسط 31/12 + جمعية 1/12 (متأخرة) + 1/1
+  A.equal(av(s).held, E(2000 + 3000)); A.equal(av(s).items.filter(x => x.overdue).length, 1);
+  const before = av(s).avail;
+  C.post(s, { type: 'expense', amount: E(2000), date: T, accountId: 'cib', cat: 'installments', link: { kind: 'plan', id: 'p', n: 0 } });
+  A.equal(av(s).avail, before);
+  A.equal(C.dueOf(s.plans[0], 2), '2027-02-28');
+  A.equal(C.gamReceive(s.gams[0]), '2027-02-01'); A.equal(C.gamTotal(s.gams[0]), E(15000));
+});
+test('AC-009 الرصيد السالب مسموح', () => { const s = S(); C.post(s, { type: 'expense', amount: E(5000), date: T, accountId: 'cash' }); A.equal(C.balances(s).cash, E(-4000)); });
+test('AC-010..013/021 الرسائل', () => {
+  const s = S(), b0 = JSON.stringify(C.balances(s));
+  const m = C.addMessage(s, 'CIB: تم خصم مبلغ EGP 200.00 من بطاقتك عند CARREFOUR بتاريخ 20/12/2026 رقم العملية 998877 الرصيد المتاح EGP 9000.00', 'paste', T);
+  A.equal(m.status, 'pending'); A.equal(m.amount, E(200)); A.equal(m.date, '2026-12-20'); A.equal(m.ref, '998877'); A.equal(m.merchant, 'CARREFOUR'); A.equal(m.accountId, 'cib');
+  A.equal(JSON.stringify(C.balances(s)), b0);
+  const t = C.approve(s, m.id, { type: 'expense', amount: m.amount, date: m.date, accountId: 'cib', cat: 'shopping' });
+  A.equal(C.balances(s).cib, E(8800)); A.equal(C.report(s, { from: '2026-12-01', to: '2026-12-31' }).expense, E(200));
+  A.throws(() => C.approve(s, m.id, { type: 'expense', amount: m.amount, date: m.date, accountId: 'cib' }));
+  const d = C.addMessage(s, 'CIB: عملية شراء بمبلغ EGP 200.00 رقم العملية 998877', 'paste', T);
+  A.equal(d.status, 'dup'); A.throws(() => C.approve(s, d.id, { type: 'expense', amount: E(200), date: T, accountId: 'cib' }));
+  C.reverse(s, t.id); A.equal(C.balances(s).cib, E(9000)); A.equal(s.messages[0].status, 'pending'); A.equal(s.txs.length, 2);
+});
+test('AC-014 الرصيد قبل المبلغ', () => {
+  A.equal(C.parseMessage('CIB: رصيدك المتاح EGP 9000.00 بعد عملية شراء بقيمة 200 جنيه', S(), T).amount, E(200));
+  const m = C.parseMessage('VF-Cash: تم استلام مبلغ 150.50 جنيه من رقم 01012345678. رسوم الخدمة 1 جنيه. رصيدك الحالي 700 جنيه. رقم العملية: 0011223344', S(), T);
+  A.equal(m.amount, 15050); A.equal(m.fee, 100); A.equal(m.kind, 'incoming'); A.equal(m.accountId, 'vf'); A.equal(m.ref, '0011223344');
+});
+test('AC-016 البيانات الحساسة', () => {
+  const s = S();
+  for (const x of ['CIB: رمز التحقق OTP 482913 لعملية شراء بمبلغ EGP 500.00', 'كود التأكيد الخاص بك لشراء EGP 50 هو 1234', 'Your verification code is 123456', 'الرقم السري الجديد 9981']) { A.ok(C.addMessage(s, x).blocked, x); }
+  A.equal(s.messages.length, 0);
+  const m = C.parseMessage('CIB: تم خصم مبلغ EGP 10 من بطاقة 4111 1111 1111 1111. لا تشارك الرقم السري مع أحد', s, T);
+  A.ok(!m.text.includes('4111')||m.text.includes('****1111')); A.ok(!/4111 1111/.test(m.text)); A.equal(m.last4, '1111');
+});
+test('رسائل غير واضحة أو فاشلة', () => {
+  const s = S();
+  A.equal(C.parseMessage('CIB: لم تتم عملية شراء بمبلغ EGP 750.00 لعدم كفاية الرصيد', s, T).status, 'fix');
+  const v = C.parseMessage('CIB: تم خصم مبلغ EGP 300.00 من بطاقتك عند VODAFONE EGYPT بتاريخ 05/12/2026', s, T);
+  A.equal(v.source, 'cib'); A.equal(v.status, 'pending'); A.equal(v.merchant, 'VODAFONE EGYPT');
+  A.equal(C.parseMessage('CIB: تم سحب مبلغ EGP 1000 من ماكينة ATM', s, T).kind, 'withdraw');
+  A.equal(C.parseMessage('CIB: EGP 1000', s, T).status, 'fix');
+  A.equal(C.parseMessage('CIB: تم تنفيذ تحويل لحظي بمبلغ EGP 1000 إلى حسابك', s, T).kind, 'incoming');
+  A.equal(C.parseMessage('CIB: تم تنفيذ تحويل لحظي بمبلغ EGP 1000 من حسابك رقم مرجعي 123456789012', s, T).kind, 'sent');
+});
+test('AC-017/018/019 جمعية وديون', () => {
+  const s = S();
+  C.post(s, { type: 'in', amount: E(15000), date: T, accountId: 'cash', link: { kind: 'gamin', id: 'g', n: 0 } });
+  s.debts.push({ id: 'd', type: 'lent', person: 'أحمد', total: E(1000), date: T, due: '2026-12-10' }, { id: 'e', type: 'owed', person: 'علي', total: E(900), date: T, due: '2026-12-10' });
+  C.post(s, { type: 'in', amount: E(400), date: T, accountId: 'cash', link: { kind: 'debt', id: 'd', n: 0 } });
+  C.post(s, { type: 'in', amount: E(100), date: T, accountId: 'cash', link: { kind: 'debt', id: 'd', n: 0 } });
+  A.equal(C.debtLeft(s, s.debts[0]), E(500)); A.equal(C.report(s).income, 0); A.equal(C.report(s).settleIn, E(15500));
+  A.ok(av(s).items.find(x => x.kind === 'debt' && x.overdue));
+});
+test('بطاقة ائتمان: الشراء يقلل المتاح مرة واحدة والسداد لا يغيره', () => {
+  const s = S(); s.accounts.push({ id: 'cc', name: 'كريديت', type: 'credit', opening: 0, limit: E(20000), dueDay: 5 });
+  const a0 = av(s); C.post(s, { type: 'expense', amount: E(700), date: T, accountId: 'cc' });
+  A.equal(av(s).total, a0.total); A.equal(av(s).avail, a0.avail - E(700)); A.equal(av(s).cards[0].due, '2027-01-05');
+  C.post(s, { type: 'transfer', amount: E(700), date: T, accountId: 'cib', toAccountId: 'cc' });
+  A.equal(av(s).avail, a0.avail - E(700)); A.equal(av(s).cards.length, 0); A.equal(C.report(s).expense, E(700));
+});
+test('AC-022 نسخة احتياطية', () => {
+  const s = S(); C.post(s, { type: 'expense', amount: 12345, date: T, accountId: 'cash' });
+  const p = JSON.parse(JSON.stringify(C.pack(s))); A.deepEqual(C.unpack(p), s);
+  p.data.txs[0].amount = 1; A.throws(() => C.unpack(p)); A.throws(() => C.unpack({}));
+});
+test('AC-023 تعديل يحافظ على الأثر', () => {
+  const s = S(), t = C.post(s, { type: 'expense', amount: E(50), date: T, accountId: 'cash', link: { kind: 'bill', id: 'b', n: 0 } });
+  C.amend(s, t.id, { type: 'expense', amount: E(70), date: T, accountId: 'cash' });
+  A.equal(s.txs.length, 3); A.equal(C.balances(s).cash, E(930)); A.equal(C.report(s).expense, E(70)); A.ok(s.audit.length >= 3); A.equal(s.txs[2].link.id, 'b');
+});
+test('تسجيل بالكلام', () => {
+  const s = S(), q = x => C.parseQuick(x, s, T);
+  let r = q('صرفت 50 جنيه مواصلات من الكاش'); A.equal(r.length, 1); A.deepEqual([r[0].type, r[0].amount, r[0].cat, r[0].accountId, r[0].desc], ['expense', 5000, 'transport', 'cash', 'مواصلات']);
+  r = q('خمسين جنيه كشري وعشرين مواصلات'); A.deepEqual(r.map(x => [x.amount, x.cat]), [[5000, 'food'], [2000, 'transport']]);
+  r = q('دفعت مية وعشرين فاتورة النت من CIB امبارح'); A.deepEqual([r[0].amount, r[0].cat, r[0].accountId, r[0].date], [12000, 'bills', 'cib', '2026-12-26']);
+  r = q('قبضت المرتب 12000 على CIB'); A.deepEqual([r[0].type, r[0].amount, r[0].cat, r[0].accountId], ['income', E(12000), 'salary', 'cib']);
+  r = q('حولت 500 من CIB لفودافون كاش'); A.deepEqual([r[0].type, r[0].accountId, r[0].toAccountId], ['transfer', 'cib', 'vf']);
+  r = q('سحبت الف جنيه من CIB'); A.deepEqual([r[0].type, r[0].amount, r[0].accountId, r[0].toAccountId], ['transfer', E(1000), 'cib', 'cash']);
+  A.equal(q('اشتريت هدوم بألف وخمسمية')[0]?.amount ?? 0, E(1500));
+  A.equal(q('تلات تلاف ايجار')[0].amount, E(3000)); A.equal(q('صرفت ٧٥٫٥ على القهوة')[0].amount, 7550);
+  A.deepEqual(q('جبت خضار ب 80 وفراخ ب 210').map(x => [x.amount, x.desc]), [[8000, 'خضار'], [21000, 'فراخ']]);
+  A.equal(q('دفعت 90 فاتورة')[0].desc, 'فاتورة');
+  A.equal(q('كلام من غير رقم').length, 0);
+});
+test('نقل بيانات النسخة القديمة', () => {
+  const s = C.unpack({ income: [{ id: 'a', kind: 'مرتب', amount: 100, date: '2026-12-01' }], expenses: [{ id: 'b', title: 'x', category: 'صحة', amount: 30.5, date: '20/12/2026' }], groups: [{ id: 'g', name: 'ج', total: 1000, installment: 100, payDay: 31, receiveDate: '2027-05-01', startDate: '2026-11-05', count: 10, paid: 2 }], debts: [{ id: 'd', type: 'owed', person: 'p', total: 50, paid: 20, date: '2026-12-01', dueDate: '' }], settings: { salaryDay: '25', salaryAmount: '9000' } });
+  A.ok(C.check(s)); A.equal(C.balances(s).cash, 0); A.equal(C.report(s, { from: '2026-12-01', to: '2026-12-31' }).expense, 3050);
+  A.equal(s.gams[0].first, '2026-11-30'); A.equal(C.debtLeft(s, s.debts[0]), 3000); A.equal(s.incomes.length, 1);
+});
+test('تواريخ', () => { A.equal(C.addMonths('2026-01-31', 1), '2026-02-28'); A.equal(C.addMonths('2026-12-15', 1), '2027-01-15'); A.equal(C.nextDay(31, '2026-02-10'), '2026-02-28'); A.equal(C.nextDay(5, '2026-12-27'), '2027-01-05'); });

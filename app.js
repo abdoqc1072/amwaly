@@ -1,0 +1,716 @@
+/* واجهة التطبيق. كل الحسابات في core.js، والملف ده بيعرض وبيستقبل بس. */
+(() => {
+  'use strict';
+  const C = Core, KEY = 'myFinanceDB_v3', OLD = 'myFinanceDB', Native = window.Native || null, Cloud = !Native && window.Sheet && Sheet.on ? Sheet : null, LOCK = 'amwaly_lock';
+  const $ = (s, r) => (r || document).querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /* ---------- التخزين: الحالة كلها بتتحفظ مرة واحدة أو ما تتحفظش خالص ---------- */
+  let db, page = 'home', tab = 'all', locked = false, notice = '';
+  function load() {
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch { notice = 'المتصفح مانع الحفظ، فالبيانات هتضيع لما تقفل الصفحة.'; }
+    if (raw) {
+      try { const d = JSON.parse(raw); if (C.check(d)) { db = d; return; } } catch { }
+      try { localStorage.setItem(KEY + '_broken', raw); } catch { }
+      notice = 'البيانات المحفوظة فيها مشكلة. احتفظنا بنسخة منها جنب التطبيق وبدأنا من جديد. استرجع آخر نسخة احتياطية من الإعدادات.';
+      db = C.blank(); return;
+    }
+    try {
+      const o = JSON.parse(localStorage.getItem(OLD));
+      if (o && ((o.income || []).length || (o.expenses || []).length || (o.groups || []).length || (o.debts || []).length || (o.transactions || []).length)) {
+        db = C.migrate(o); localStorage.setItem(KEY, JSON.stringify(db));
+        notice = 'نقلنا بياناتك من النسخة القديمة، والنسخة الأصلية لسه موجودة. ادخل على حساباتي واكتب رصيد كل حساب دلوقتي.'; return;
+      }
+    } catch { }
+    db = C.blank();
+  }
+  function commit(fn) {
+    const next = C.clone(db), out = fn(next);
+    if (Cloud) { Cloud.save(next); db = next; render(); return out; }
+    try { localStorage.setItem(KEY, JSON.stringify(next)); }
+    catch { C.fail('مقدرناش نحفظ. مساحة المتصفح خلصت أو الحفظ ممنوع.'); }
+    db = next; render(); return out;
+  }
+  window.addEventListener('storage', e => { if (!Cloud && e.key === KEY && e.newValue) { try { const d = JSON.parse(e.newValue); if (C.check(d)) { db = d; render(); } } catch { } } });
+
+  /* ---------- عرض ---------- */
+  const num = v => (v / 100).toLocaleString('en-US', { minimumFractionDigits: v % 100 ? 2 : 0, maximumFractionDigits: 2 });
+  const M = (v, cls) => `<span class="mm"><span class="m ${cls || ''}">${num(v)}</span> ج.م</span>`;
+  const signed = (v, cls) => `<span class="m ${cls || ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v))}</span>`;
+  const plain = v => (v / 100).toString();
+  const T = () => C.today();
+  const D = d => { if (!d) return ''; const [y, m, x] = d.split('-').map(Number); return new Date(y, m - 1, x).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', ...(String(y) !== T().slice(0, 4) && Math.abs(C.diffDays(T(), d)) > 150 ? { year: 'numeric' } : {}) }); };
+  const plural = (n, one, two, few, many) => n === 1 ? one : n === 2 ? two : n <= 10 ? n + ' ' + few : n + ' ' + many;
+  const days = n => plural(n, 'يوم', 'يومين', 'أيام', 'يوم');
+  const when = d => { const n = C.diffDays(T(), d); return n === 0 ? 'النهارده' : n === 1 ? 'بكرة' : n < 0 ? 'متأخر ' + days(-n) : n <= 14 ? 'بعد ' + days(n) : D(d); };
+  const acc = id => db.accounts.find(a => a.id === id), accName = id => (acc(id) || {}).name || 'حساب محذوف';
+  const cat = id => (db.categories.find(c => c.id === id) || {}).name || '';
+  const COL = { gam: '--gam', gamin: '--gam', plan: '--plan', bill: '--bill', debt: '--debt', lent: '--debt', card: '--card5', income: '--free' };
+  const KIND = { gam: 'جمعية', gamin: 'قبض جمعية', plan: 'قسط', bill: 'فاتورة', debt: 'دين عليك', lent: 'فلوس ليك', card: 'بطاقة ائتمان', income: 'دخل' };
+  const c = k => `style="--c:var(${COL[k] || '--line'})"`;
+  const IC = {
+    home: 'M4 11 12 4l8 7v9h-5v-6H9v6H4z', tx: 'M4 7h13l-3-3M20 17H7l3 3', due: 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4', more: 'M5 7h14M5 12h14M5 17h14', plus: 'M12 5v14M5 12h14',
+    acc: 'M3 7h18v12H3zM3 11h18M7 15h4', inc: 'M12 4v12M7 11l5 5 5-5M5 20h14', msg: 'M4 5h16v11H9l-5 4z', rep: 'M5 20V11M12 20V5M19 20v-6', set: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 4.5v5M7 14.5v5', mic: 'M9 4h6v9H9zM5 11c0 4 3 6 7 6s7-2 7-6M12 17v4', x: 'M6 6l12 12M18 6 6 18'
+  };
+  const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
+  const PAGES = [['home', 'الرئيسية', 'home', 1], ['tx', 'الحركات', 'tx', 1], ['due', 'التزاماتي', 'due', 1], ['acc', 'حساباتي', 'acc'], ['inc', 'الدخل والمرتب', 'inc'], ['msg', 'رسائل البنك', 'msg'], ['rep', 'التقارير', 'rep'], ['set', 'الإعدادات', 'set']];
+  const waiting = () => db.messages.filter(m => ['pending', 'fix'].includes(m.status)).length;
+  function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 4200); }
+  const empty = (t, a, b, d) => `<div class="empty"><p>${t}</p>${a ? `<button data-a="${a}" ${d || ''}>${b}</button>` : ''}</div>`;
+
+  function render() {
+    if (locked) return;
+    // نحافظ على اللي بيتكتب لو الشاشة اترسمت تاني (مثلاً وصل تعديل من جهاز تاني)
+    const keep = ['q', 'raw'].map(i => [i, ($('#' + i) || {}).value]), foc = document.activeElement && ['q', 'raw', 'fq'].includes(document.activeElement.id) ? document.activeElement : null, fid = foc && foc.id, pos = foc && foc.selectionStart;
+    const w = waiting(), bd = w ? `<i class="badge" style="font-style:normal">${w}</i>` : '';
+    $('#nav').innerHTML = `<b class="logo">أموالي</b>` + PAGES.map(([id, n, i, nar], k) =>
+      (k === 2 ? `<button class="add" data-a="new" aria-label="إضافة">${ic('plus')}<span>إضافة</span></button>` : '') +
+      `<button class="${nar ? '' : 'wide'}" data-a="go" data-p="${id}" ${page === id ? 'aria-current="page"' : ''}>${ic(i)}${n}${id === 'msg' ? bd : ''}</button>`).join('') +
+      `<button class="narrow" data-a="more" ${['acc', 'inc', 'msg', 'rep', 'set'].includes(page) ? 'aria-current="page"' : ''}>${ic('more')}المزيد${bd}</button>`;
+    $('#view').innerHTML = (notice ? `<div class="note row"><span class="grow">${esc(notice)}</span><button class="txt" data-a="hush">تمام</button></div>` : '') + VIEWS[page]();
+    if (page === 'tx') drawTx();
+    keep.forEach(([i, v]) => { const e = $('#' + i); if (e && v) e.value = v; });
+    if (fid && $('#' + fid)) { $('#' + fid).focus({ preventScroll: true }); try { $('#' + fid).setSelectionRange(pos, pos); } catch { } }
+    if (Cloud) showSync();
+  }
+  let sync = 'saved';
+  function showSync() { const e = $('#sync'); if (!e) return; const t = { saved: '', saving: '', offline: 'مش واصلين للشيت. تعديلاتك محفوظة على الجهاز ده وهتتبعت أول ما الاتصال يرجع.', stale: 'مش واصلين للشيت دلوقتي، ممكن اللي قدامك يكون قديم.', key: 'مفتاح الشيت اتغيّر، والمزامنة واقفة. اربط تاني من الإعدادات.', broken: 'فيه مشكلة في صفحة _data، والمزامنة واقفة.' }[sync]; e.textContent = t; e.hidden = !t; }
+  function go(p, t) { page = p; if (t) tab = t; else if (p === 'due') tab = 'all'; closeSheet(); render(); scrollTo(0, 0); $('#view').focus({ preventScroll: true }); }
+
+  /* ---------- الصفحات ---------- */
+  function dueRow(o) {
+    const n = o.count ? ` ${o.n + 1} من ${o.count}` : '';
+    const inn = ['income', 'gamin', 'lent'].includes(o.kind);
+    return `<li><i class="dot" ${c(o.kind)}></i><div class="t"><b>${esc(o.title)}</b><small>${KIND[o.kind]}${n}، <span class="${o.overdue ? 'bad' : ''}">${o.due ? when(o.due) : 'من غير ميعاد'}</span></small></div><span class="m">${num(o.amount)}</span><button data-a="pay" data-k="${o.kind}" data-id="${o.id}" data-n="${o.n}">${inn ? 'استلمت' : 'دفعت'}</button></li>`;
+  }
+  function txRow(t) {
+    const e = C.effects(t), v = t.type === 'transfer' ? 0 : e[0][1];
+    const lbl = t.desc || cat(t.cat) || { transfer: 'تحويل', in: 'فلوس دخلت', out: 'فلوس خرجت' }[t.type];
+    const sub = t.type === 'transfer' ? `من ${esc(accName(t.accountId))} إلى ${esc(accName(t.toAccountId))}` : [t.cat && cat(t.cat) !== lbl ? cat(t.cat) : '', accName(t.accountId)].filter(Boolean).map(esc).join('، ');
+    return `<li class="tap ${C.live(t) ? '' : 'void'}"><button class="tapb" data-a="tx" data-id="${t.id}"><div class="t"><b>${esc(lbl)}</b><small>${sub}${C.live(t) ? '' : '، ملغية'}</small></div>${t.type === 'transfer' ? `<span class="m">${num(t.amount)}</span>` : signed(v, t.type === 'income' ? 'ok' : '')}</button></li>`;
+  }
+  const VIEWS = {
+    home() {
+      const a = C.available(db), w = a.window, t0 = T(), b = C.balances(db);
+      const till = w.mode === 'salary' ? `لحد المرتب يوم ${D(w.salary)}` : w.mode === 'month' ? 'لحد آخر الشهر' : `خلال ${days(w.mode === 'nosalary' ? 30 : db.settings.windowDays)}`;
+      const held = a.items.concat(a.cards), base = Math.max(a.total, a.held, 1), pct = v => (v / base * 100).toFixed(2);
+      const kinds = [...new Set(held.map(x => x.kind))];
+      const started = db.txs.length || db.accounts.some(x => x.opening), hasSal = db.incomes.some(x => !x.closed), hasDue = db.gams.length + db.plans.length + db.bills.length + db.debts.length;
+      const lateIn = C.expected(db, t0, t0), late = C.commitments(db, t0, t0), wait = waiting(), rem = db.reminders.filter(r => !r.done && r.date <= t0);
+      const next = C.commitments(db, C.addDays(t0, 45), t0).filter(x => x.due > t0).concat(a.cards).sort((x, y) => (x.due || '9') < (y.due || '9') ? -1 : 1).slice(0, 5);
+      const month = t0.slice(0, 7), r = C.report(db, { from: month + '-01', to: month + '-31' });
+      return `<section class="hero" aria-label="المتاح للصرف">
+        <p>${a.avail >= 0 ? 'تقدر تصرف' : 'التزاماتك أكبر من اللي معاك بـ'}</p>
+        <strong class="big"><span class="m" style="font-weight:600">${num(Math.abs(a.avail))}</span> <small>ج.م</small></strong>
+        <p class="sub">${a.avail > 0 ? `حوالي ${M(Math.floor(a.perDay / 100) * 100)} في اليوم ${till}` : a.avail < 0 ? 'محتاج تأجل التزام أو تزود رصيد' : till}</p>
+        ${a.total > 0 || held.length ? `<div class="bar">${a.avail > 0 ? `<i style="flex:${pct(a.avail)} 0 0"></i>` : ''}${held.map(x => `<button ${c(x.kind).replace('"', '"flex:' + pct(x.amount) + ' 0 0;')} data-a="pay" data-k="${x.kind}" data-id="${x.id}" data-n="${x.n}" title="${esc(x.title)}: ${num(x.amount)} ج.م" aria-label="${KIND[x.kind]} ${esc(x.title)}، ${num(x.amount)} جنيه"></button>`).join('')}</div>` : '<br>'}
+        <div class="split"><button data-a="go" data-p="acc"><div><span class="sub">معاك فعلاً</span>${M(a.total)}</div></button><button data-a="go" data-p="due"><div><span class="sub">محجوز لالتزاماتك</span>${M(a.held)}</div></button></div>
+        ${kinds.length ? `<div class="keys"><span style="--c:var(--free)">متاح</span>${kinds.map(k => `<span ${c(k)}>${{ gam: 'جمعيات', plan: 'أقساط', bill: 'فواتير', debt: 'ديون', card: 'بطاقات ائتمان' }[k]}</span>`).join('')}</div>` : ''}
+      </section>
+      <form class="quick" id="quick"><input name="q" id="q" autocomplete="off" aria-label="سجّل بالكلام" placeholder="مثال: صرفت 50 مواصلات و20 قهوة"><button type="button" class="mic" data-a="mic" aria-label="سجّل بصوتك">${ic('mic')}</button><button class="pri">سجّل</button></form>
+      ${!started || !hasSal || !hasDue ? `<section class="sec box"><h2>جهّز حسابك</h2><ol class="steps">
+        <li class="${started ? 'done' : ''}"><span class="grow">اكتب معاك كام في كل حساب دلوقتي</span><button data-a="go" data-p="acc">حساباتي</button></li>
+        <li class="${hasSal ? 'done' : ''}"><span class="grow">ضيف مرتبك وميعاد نزوله</span><button data-a="incF">أضف المرتب</button></li>
+        <li class="${hasDue ? 'done' : ''}"><span class="grow">ضيف جمعية أو قسط أو دين</span><button data-a="newDue">أضف التزام</button></li></ol></section>` : ''}
+      ${late.length || lateIn.length || wait || rem.length ? `<section class="sec"><header><h2>محتاج منك حاجة</h2></header><ul class="list">
+        ${wait ? `<li><div class="t"><b>${plural(wait, 'رسالة', 'رسالتين', 'رسائل', 'رسالة')} مستنية مراجعتك</b></div><button data-a="go" data-p="msg">راجع</button></li>` : ''}
+        ${lateIn.concat(late).map(dueRow).join('')}
+        ${rem.map(r => `<li><div class="t"><b>${esc(r.title)}</b><small>تذكير، ${when(r.date)}</small></div><button data-a="remDone" data-id="${r.id}">خلصت</button></li>`).join('')}</ul></section>` : ''}
+      <section class="sec"><header><h2>حساباتي</h2><button class="txt" data-a="go" data-p="acc">كل الحسابات</button></header><div class="strip">${db.accounts.filter(x => !x.archived).map(x => `<button class="acc" data-a="accV" data-id="${x.id}"><small>${esc(x.name)}</small><span class="m ${b[x.id] < 0 ? 'bad' : ''}">${b[x.id] < 0 ? '−' : ''}${num(Math.abs(b[x.id]))}</span></button>`).join('')}</div></section>
+      <div class="two"><section class="sec"><header><h2>الجاي عليك</h2><button class="txt" data-a="go" data-p="due">كل الالتزامات</button></header>${next.length ? `<ul class="list">${next.map(dueRow).join('')}</ul>` : empty('مفيش حاجة عليك في الـ45 يوم الجايين.')}</section>
+      <section class="sec"><header><h2>آخر الحركات</h2><button class="txt" data-a="go" data-p="tx">كل الحركات</button></header>${db.txs.length ? `<ul class="list">${sorted().filter(C.live).slice(0, 5).map(txRow).join('')}</ul>` : empty('أول مصروف تسجله هيظهر هنا.', 'txF', 'سجّل مصروف')}</section></div>
+      <section class="sec"><header><h2>صرفت إيه الشهر ده</h2><span>${M(r.expense)}</span></header>${cats(r.byCat, r.expense, true)}</section>`;
+    },
+    tx() {
+      const o = db.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+      return `<div class="head"><h1>الحركات</h1><div class="row"><button data-a="csv">تصدير Excel (CSV)</button><button class="pri" data-a="txF">سجّل حركة</button></div></div>
+      <div class="filters"><input type="search" id="fq" placeholder="دوّر في الحركات" aria-label="بحث"><input type="month" id="fm" aria-label="الشهر" value="${F.m}"><select id="fa" aria-label="الحساب"><option value="">كل الحسابات</option>${o}</select>
+      <select id="ft" aria-label="النوع"><option value="">كل الأنواع</option><option value="expense">مصروف</option><option value="income">دخل</option><option value="transfer">تحويل</option><option value="settle">جمعيات وديون وضبط</option></select></div><div id="txs"></div>`;
+    },
+    due() {
+      const t0 = T(), tabs = [['all', 'الجاي'], ['gam', 'جمعيات'], ['plan', 'أقساط'], ['debt', 'ديون'], ['bill', 'فواتير واشتراكات']];
+      const btn = { all: ['newDue', 'أضف التزام'], gam: ['gamF', 'أضف جمعية'], plan: ['planF', 'أضف قسط'], debt: ['debtF', 'أضف دين'], bill: ['billF', 'أضف فاتورة'] }[tab];
+      return `<div class="head"><h1>التزاماتي</h1><div class="row"><button data-a="ics">أضف للتقويم</button><button class="pri" data-a="${btn[0]}">${btn[1]}</button></div></div>
+      <div class="tabs">${tabs.map(([k, n]) => `<button data-a="tab" data-t="${k}" aria-pressed="${tab === k}">${n}</button>`).join('')}</div>${DUE[tab](t0)}`;
+    },
+    acc() {
+      const b = C.balances(db), on = db.accounts.filter(a => !a.archived), box = (l, k) => `<div class="accs">${l.map(a => accCard(a, b)).join('')}${k || ''}</div>`;
+      const nc = on.filter(a => !['credit', 'prepaid'].includes(a.type)), cr = on.filter(a => ['credit', 'prepaid'].includes(a.type)), off = db.accounts.filter(a => a.archived);
+      const total = on.filter(a => a.type !== 'credit').reduce((s, a) => s + b[a.id], 0);
+      return `<div class="head"><div><h1>حساباتي</h1><p class="mute">معاك فعلاً ${M(total)}</p></div><div class="row"><button data-a="txF" data-t="transfer">حوّل بين حساباتي</button><button class="pri" data-a="accF">أضف حساب</button></div></div>
+      ${box(nc)}<section class="sec"><header><h2>بطاقاتي البنكية</h2><button data-a="cardF">أضف بطاقة</button></header>
+      ${cr.length || db.cards.length ? box(cr, db.cards.map(k => `<button class="acc debit" data-a="cardF" data-id="${k.id}"><b>${esc(k.name)}</b><small>خصم مباشر من ${esc(accName(k.accountId))}</small><span class="no m">•••• ${esc(k.last4 || '----')}</span></button>`).join('')) : empty('ضيف بطاقات الخصم والائتمان. بنطلب آخر 4 أرقام بس، ومش محتاجين الرقم الكامل ولا الـCVV.', 'cardF', 'أضف بطاقة')}</section>
+      ${off.length ? `<section class="sec"><header><h2>حسابات مقفولة</h2></header>${box(off)}</section>` : ''}`;
+    },
+    inc() {
+      const t0 = T(), y = t0.slice(0, 4), up = C.expected(db, C.addDays(t0, 45), t0), r = C.report(db, { from: y + '-01-01', to: y + '-12-31' }), set = C.done(db);
+      return `<div class="head"><h1>الدخل والمرتب</h1><div class="row"><button data-a="txF" data-t="income">سجّل دخل وصل</button><button class="pri" data-a="incF">أضف دخل ثابت</button></div></div>
+      ${db.incomes.filter(p => !p.closed).map(p => {
+        const nx = C.schedule(db, 'income', p, C.addDays(t0, 400), set).find(o => !o.done);
+        return `<article class="box"><header><div><h2>${esc(p.name)}</h2><p class="mute small">${esc(p.employer || '')}</p></div><div class="row"><button data-a="incF" data-id="${p.id}">تعديل</button></div></header>
+        <dl class="facts"><div><dt>الصافي</dt><dd>${M(p.amount)}</dd></div>${p.base ? `<div><dt>الأساسي</dt><dd>${M(p.base)}</dd></div>` : ''}${p.plus ? `<div><dt>بدلات وإضافي</dt><dd>${M(p.plus)}</dd></div>` : ''}${p.minus ? `<div><dt>خصومات وتأمينات</dt><dd>${M(p.minus)}</dd></div>` : ''}<div><dt>بينزل على</dt><dd>${esc(accName(p.accountId))}</dd></div><div><dt>الميعاد الجاي</dt><dd>${nx ? when(nx.due) : 'خلص'}</dd></div></dl>
+        ${nx ? `<button class="pri" data-a="pay" data-k="income" data-id="${p.id}" data-n="${nx.n}">استلمت ${p.kind === 'salary' ? 'المرتب' : 'الدخل'}</button>` : ''}</article>`;
+      }).join('') || empty('ضيف مرتبك بالتفصيل وميعاد نزوله. هيفضل متوقع وما يدخلش رصيدك غير لما تأكد إنك استلمته.', 'incF', 'أضف المرتب')}
+      <section class="sec"><header><h2>فلوس متوقعة</h2></header>${up.length ? `<ul class="list">${up.map(dueRow).join('')}</ul>` : empty('مفيش فلوس متوقعة في الـ45 يوم الجايين.')}</section>
+      <section class="sec"><header><h2>دخلك في ${y}</h2><span>${M(r.income)}</span></header>${cats(r.byIncomeCat, r.income)}</section>`;
+    },
+    msg() {
+      const L = db.messages.slice().reverse(), w = L.filter(m => ['pending', 'fix'].includes(m.status)), o = L.filter(m => !['pending', 'fix'].includes(m.status)).slice(0, 60);
+      const S = { approved: ['متسجلة', 'ok'], rejected: ['مرفوضة', 'mute'], dup: ['مكررة', 'warn'] };
+      return `<div class="head"><h1>رسائل البنك</h1></div>
+      ${Native && Native.hasAccess && !Native.hasAccess() ? `<div class="note"><p>عشان التطبيق يلقط رسائل البنك لوحده، اسمح له يقرأ الإشعارات. بنقرأ إشعارات CIB وVodafone Cash بس، وأكواد التأكيد ما بتتخزنش.</p><button data-a="access">افتح إعدادات الإشعارات</button></div>` : ''}
+      <form class="box" id="paste"><label for="raw"><h2>الصق رسالة</h2></label><p class="mute small">رسالة CIB أو Vodafone Cash. مفيش حاجة بتتسجل قبل ما توافق عليها.</p><textarea id="raw" name="raw" required></textarea><div class="act"><button class="pri">اقرأ الرسالة</button></div></form>
+      <section class="sec"><header><h2>مستنية مراجعتك</h2></header>${w.map(msgBox).join('') || empty('مفيش رسائل مستنية.')}</section>
+      ${o.length ? `<section class="sec"><header><h2>رسائل سابقة</h2></header><ul class="list">${o.map(m => `<li><div class="t"><b>${m.amount ? M(m.amount) : 'من غير مبلغ'}</b><small>${esc(srcName(m))}، ${D(m.date)}، <span class="${S[m.status][1]}">${S[m.status][0]}</span></small></div>${m.status === 'approved' ? `<button data-a="tx" data-id="${m.txId}">الحركة</button>` : `<button data-a="unrej" data-id="${m.id}">${m.status === 'dup' ? 'مش مكررة' : 'رجّعها'}</button>`}</li>`).join('')}</ul></section>` : ''}`;
+    },
+    rep() {
+      const r = C.report(db, { from: R.from, to: R.to }), t = r.settleIn - r.settleOut;
+      const mo = Array.from({ length: 6 }, (_, i) => C.addMonths(T().slice(0, 7) + '-01', i - 5)).map(d => ({ d, ...C.report(db, { from: d, to: d.slice(0, 7) + '-31' }) })), mx = Math.max(1, ...mo.flatMap(x => [x.income, x.expense]));
+      const ex = db.categories.filter(x => x.kind === 'expense' && db.budgets[x.id]), mr = mo[5];
+      return `<div class="head"><h1>التقارير</h1><div class="row"><button data-a="budF">حدد ميزانية</button></div></div>
+      <div class="filters"><div><label for="rf" class="small">من</label><input type="date" id="rf" value="${R.from}"></div><div><label for="rt" class="small">إلى</label><input type="date" id="rt" value="${R.to}"></div></div>
+      <div class="nums"><div style="--c:var(--ok)">الدخل<span class="m">${num(r.income)}</span></div><div style="--c:var(--plan)">المصروفات<span class="m">${num(r.expense)}</span></div><div style="--c:var(--act)">الفرق<span class="m ${r.net < 0 ? 'bad' : ''}">${r.net < 0 ? '−' : ''}${num(Math.abs(r.net))}</span></div><div style="--c:var(--gam)">جمعيات وديون<span class="m">${t < 0 ? '−' : ''}${num(Math.abs(t))}</span></div></div>
+      <p class="mute small">الجمعيات وأصل الديون والتحويل بين حساباتك مش محسوبين دخل ولا مصروف.</p>
+      <div class="two"><section class="sec"><header><h2>المصروفات حسب النوع</h2></header>${cats(r.byCat, r.expense)}</section>
+      <section class="sec"><header><h2>المصروفات حسب الحساب</h2></header>${cats(r.byAccount, r.expense, false, accName)}</section></div>
+      <section class="sec"><header><h2>ميزانية ${new Date().toLocaleDateString('ar-EG', { month: 'long' })}</h2></header>${ex.length ? `<div class="box">${ex.map(x => { const s = mr.byCat[x.id] || 0, g = db.budgets[x.id], p = Math.round(s / g * 100); return `<div class="cat"><div><b>${esc(x.name)}</b><span>${M(s)} من ${M(g)}</span></div><div class="meter" style="--c:var(${p > 100 ? '--bad' : '--act'})"><i style="width:${Math.min(100, p)}%"></i></div><small class="${p > 100 ? 'bad' : 'mute'}">${p > 100 ? 'عدّيت الميزانية بـ ' + num(s - g) : 'باقي ' + num(g - s)} ج.م (${p}%)</small></div>`; }).join('')}</div>` : empty('حدد حد شهري لأي نوع مصروف وتابع فاضل كام.', 'budF', 'حدد ميزانية')}</section>
+      <section class="sec"><header><h2>آخر 6 شهور</h2></header><div class="box">${mo.map(x => `<div class="cat"><div><b>${new Date(x.d + 'T12:00').toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' })}</b></div>${[['دخل', x.income, '--ok'], ['مصروف', x.expense, '--plan']].map(q => `<div class="row small" style="flex-wrap:nowrap"><span style="width:52px">${q[0]}</span><div class="meter grow" style="margin:0;--c:var(${q[2]})"><i style="width:${q[1] / mx * 100}%"></i></div><span class="m" style="width:84px;text-align:left">${num(q[1])}</span></div>`).join('')}</div>`).join('')}</div></section>`;
+    },
+    set() {
+      const s = db.settings, opt = (v, n) => `<option value="${v}" ${s.window === v ? 'selected' : ''}>${n}</option>`;
+      return `<div class="head"><h1>الإعدادات</h1></div>
+      <section class="box"><h2>حساب المتاح للصرف</h2><p class="mute small">بنخصم الالتزامات اللي ميعادها قبل:</p><div class="filters" style="margin-top:8px"><select id="sw" aria-label="فترة الالتزامات">${opt('salary', 'المرتب الجاي')}${opt('month', 'آخر الشهر')}${opt('days', 'عدد أيام')}</select>${s.window === 'days' ? `<input id="sd" type="number" min="1" max="365" value="${s.windowDays}" aria-label="عدد الأيام">` : ''}</div><p class="mute small">الالتزامات المتأخرة واللي على بطاقات الائتمان بتتخصم دايماً.</p></section>
+      ${Native || !window.Sheet ? '' : `<section class="box"><h2>Google Sheet</h2>${Cloud ? `<p class="mute small" id="ls">${Cloud.last ? 'آخر مزامنة ' + new Date(Cloud.last).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' }) : 'لسه ما زامناش'}${Cloud.pending() ? '، وفيه تعديلات مستنية' : ''}</p><div class="act"><button class="pri" data-a="devLink">اربط جهاز تاني</button><button data-a="syncNow">زامن دلوقتي</button><button class="del" data-a="unlink">افصل الشيت</button></div>` : `<p class="mute small">اربط التطبيق بشيت على حسابك في جوجل، وهتلاقي نفس البيانات على الموبايل واللاب. الخطوات في ملف README.</p><div class="act"><button class="pri" data-a="linkF">اربط الشيت</button></div>`}</section>`}
+      <section class="box"><h2>نسخة احتياطية</h2><p class="mute small">${Cloud ? 'بياناتك في Google Sheet بتاعك، ومنها نسخة على الجهاز ده. خد نسخة احتياطية برضه كل فترة.' : 'بياناتك على الجهاز ده بس. لو مسحت بيانات المتصفح أو ضاع الجهاز، النسخة دي هي اللي هترجعها.'} الملف مش متشفر، فاحفظه في مكان آمن.</p><p class="small">${s.lastBackup ? 'آخر نسخة: ' + D(s.lastBackup) : 'لسه ما أخدتش نسخة.'}</p><div class="act"><button class="pri" data-a="backup">احفظ نسخة</button><button data-a="restore">استرجع نسخة</button><input type="file" id="file" accept=".json,application/json" hidden></div></section>
+      <section class="box"><h2>قفل التطبيق</h2><p class="mute small">رقم سري يمنع حد يفتح التطبيق على جهازك. القفل بيخفي الشاشة وما بيشفرش البيانات.</p><div class="act"><button data-a="lockF">${lk() ? 'غيّر الرقم السري' : 'فعّل القفل'}</button>${lk() ? '<button class="del" data-a="lockOff">إلغاء القفل</button>' : ''}</div></section>
+      <section class="box"><header><h2>تذكيرات</h2><button data-a="remF">أضف تذكير</button></header>${db.reminders.filter(r => !r.done).map(r => `<div class="cat"><div><span>${esc(r.title)}</span><span class="mute">${when(r.date)}</span></div></div>`).join('') || '<p class="mute small">مفيش تذكيرات.</p>'}${'Notification' in window && Notification.permission === 'default' ? '<div class="act"><button data-a="notif">فعّل تنبيهات المتصفح</button></div>' : ''}</section>
+      <section class="box"><header><h2>أنواع المصروف والدخل</h2><button data-a="catF">أضف نوع</button></header><div class="row" style="margin-top:12px">${db.categories.filter(x => !x.archived).map(x => `<button data-a="catF" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div></section>
+      <section class="box"><h2>المظهر</h2><div class="filters" style="margin-top:8px"><select id="th" aria-label="المظهر">${[['auto', 'زي الجهاز'], ['light', 'فاتح'], ['dark', 'غامق']].map(([v, n]) => `<option value="${v}" ${s.theme === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></section>
+      <section class="box"><h2>سجل التعديلات</h2>${db.audit.slice(-12).reverse().map(x => `<div class="cat small"><div><span>${{ create: 'تسجيل', reverse: 'إلغاء', approve: 'اعتماد رسالة', reject: 'رفض رسالة', save: 'حفظ', remove: 'حذف', close: 'قفل', import: 'نقل بيانات', restore: 'استرجاع نسخة' }[x.action] || esc(x.action)} ${x.after && x.after.name ? esc(x.after.name) : ''} ${(x.after || x.before || {}).amount ? num((x.after || x.before).amount) + ' ج.م' : ''} ${x.reason ? '(' + esc(x.reason) + ')' : ''}</span><span class="mute">${D(C.iso(new Date(x.at)))}</span></div></div>`).join('') || '<p class="mute small">فاضي.</p>'}</section>
+      <section class="box"><h2>مسح كل البيانات</h2><p class="mute small">${Cloud ? 'بيمسح كل حاجة من الشيت ومن كل أجهزتك.' : 'بيمسح كل حاجة من الجهاز نهائياً.'}</p><button class="del" data-a="wipe">امسح كل البيانات</button></section>`;
+    }
+  };
+  const F = { q: '', m: '', a: '', t: '' }, R = { from: T().slice(0, 7) + '-01', to: T() };
+  const sorted = () => db.txs.slice().sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  function filteredTx() {
+    const q = C.norm(F.q);
+    return sorted().filter(t => !t.reversalOf && (!F.m || t.date.startsWith(F.m)) && (!F.a || t.accountId === F.a || t.toAccountId === F.a) && (!F.t || (F.t === 'settle' ? ['in', 'out'].includes(t.type) : t.type === F.t)) &&
+      (!q || C.norm([t.desc, cat(t.cat), accName(t.accountId), t.ref, t.amount / 100].join(' ')).includes(q)));
+  }
+  let lim = 200;
+  function drawTx() {
+    $('#fq').value = F.q; $('#fa').value = F.a; $('#ft').value = F.t;
+    const l = filteredTx(); let h = '', d = '';
+    l.slice(0, lim).forEach(t => { if (t.date !== d) { h += (d ? '</ul>' : '') + `<h2 class="day">${t.date === T() ? 'النهارده' : D(t.date)}</h2><ul class="list">`; d = t.date; } h += txRow(t); });
+    $('#txs').innerHTML = l.length ? h + '</ul>' + (l.length > lim ? '<div class="act"><button data-a="moreTx">اعرض أكتر</button></div>' : '') : db.txs.length ? empty('مفيش حركات بالاختيارات دي.') : empty('لسه ما سجلتش حركات.', 'txF', 'سجّل أول حركة');
+  }
+  function cats(o, total, top, nm) {
+    const l = Object.entries(o).sort((a, b) => b[1] - a[1]);
+    if (!l.length) return empty('مفيش حاجة متسجلة في الفترة دي.');
+    return `<div class="box">${l.slice(0, top ? 5 : 30).map(([k, v]) => `<div class="cat"><div><span>${esc((nm || cat)(k) || k)}</span><span>${M(v)} <span class="mute small">${Math.round(v / total * 100)}%</span></span></div><div class="meter"><i style="width:${Math.max(0, v / total * 100)}%"></i></div></div>`).join('')}</div>`;
+  }
+  const ATY = { cash: 'كاش', bank: 'حساب بنكي', wallet: 'محفظة', prepaid: 'بطاقة مدفوعة مقدماً', credit: 'بطاقة ائتمان', saving: 'ادخار' };
+  function accCard(a, b) {
+    const v = b[a.id];
+    if (a.type === 'credit') return `<button class="acc credit" data-a="accV" data-id="${a.id}"><b>${esc(a.name)}</b><small>عليك ${num(Math.max(0, -v))} ج.م${a.limit ? `، فاضل من الحد ${num(a.limit + v)}` : ''}</small>${a.dueDay ? `<small>السداد يوم ${a.dueDay}</small>` : ''}<span class="no m">•••• ${esc(a.last4 || '----')}</span></button>`;
+    return `<button class="acc" data-a="accV" data-id="${a.id}"><b>${esc(a.name)}</b><small class="mute">${ATY[a.type]}${a.last4 ? ' •••• ' + esc(a.last4) : ''}</small><span class="m ${v < 0 ? 'bad' : ''}">${v < 0 ? '−' : ''}${num(Math.abs(v))}</span></button>`;
+  }
+  const srcName = m => m.source === 'cib' ? 'CIB' : m.source === 'vf' ? 'Vodafone Cash' : 'مصدر غير معروف';
+  const FLAG = { amount: 'مش لاقيين المبلغ', amounts: 'فيها أكتر من مبلغ، اتأكد من الصح', direction: 'مش واضح دخلت ولا خرجت', failed: 'شكلها عملية فاشلة أو ملغية', account: 'اختار الحساب', date: 'مفيش تاريخ، حطينا النهارده' };
+  const MK = { purchase: 'شراء', incoming: 'فلوس دخلت', withdraw: 'سحب نقدي', sent: 'تحويل خرج', unknown: 'محتاجة تحديد' };
+  const msgBox = m => `<article class="box"><header><div><h3>${m.amount ? M(m.amount) : 'مبلغ غير واضح'}</h3><p class="mute small">${MK[m.kind]}، ${esc(srcName(m))}، ${D(m.date)}${m.merchant ? '، ' + esc(m.merchant) : ''}</p></div></header>${m.flags.length ? `<p class="warn small">${m.flags.map(f => FLAG[f]).join('، ')}.</p>` : ''}<p class="msg">${esc(m.text)}</p><div class="row"><button class="pri" data-a="msgF" data-id="${m.id}">راجع وسجّل</button><button class="del" data-a="rej" data-id="${m.id}">ارفض</button></div></article>`;
+
+  const DUE = {
+    all(t0) {
+      const l = C.commitments(db, C.addDays(t0, 90), t0).concat(C.cardDues(db, t0)), late = l.filter(x => x.overdue), nx = l.filter(x => !x.overdue).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1);
+      const free = db.debts.filter(d => !d.closed && d.type === 'owed' && !d.due && C.debtLeft(db, d)).map(d => ({ kind: 'debt', id: d.id, n: 0, due: '', amount: C.debtLeft(db, d), title: d.person }));
+      const sum = x => x.reduce((s, y) => s + y.amount, 0), sec = (n, x) => x.length ? `<section class="sec"><header><h2>${n}</h2><span>${M(sum(x))}</span></header><ul class="list">${x.map(dueRow).join('')}</ul></section>` : '';
+      return sec('متأخر', late) + sec('الـ90 يوم الجايين', nx) + sec('ديون من غير ميعاد (مش مخصومة من المتاح)', free) || empty('مفيش التزامات. ضيف جمعياتك وأقساطك وديونك عشان نحسب المتاح صح.', 'newDue', 'أضف التزام');
+    },
+    gam(t0) {
+      const set = C.done(db);
+      return db.gams.filter(g => !g.closed).map(g => {
+        const s = C.schedule(db, 'gam', g, '9999-12-31', set), paid = s.filter(x => x.done).length, nx = s.find(x => !x.done), rec = C.gamReceive(g), got = g.receivedBefore || set.has('gamin:' + g.id + ':0');
+        return `<article class="box"><header><div><h2>${esc(g.name)}</h2><p class="mute small">${g.organizer ? 'مع ' + esc(g.organizer) + '، ' : ''}${g.freq === 'week' ? 'كل أسبوع' : 'كل شهر'}</p></div><button data-a="gamF" data-id="${g.id}">تعديل</button></header>
+        <div class="pips" ${c('gam')} aria-label="مدفوع ${paid} من ${g.count}">${s.slice(0, 60).map(x => `<i class="${x.done ? 'd' : x.due < t0 ? 'o' : ''} ${x.n === g.turn - 1 ? 'r' : ''}" title="${D(x.due)}">${x.n + 1}</i>`).join('')}</div><small class="mute">الدور اللي عليه إطار هو دورك في القبض.</small>
+        <dl class="facts"><div><dt>القسط</dt><dd>${M(g.share)}</dd></div><div><dt>هتقبض</dt><dd>${M(C.gamTotal(g))}</dd></div><div><dt>${got ? 'قبضتها' : 'ميعاد القبض'}</dt><dd>${got ? 'أيوه' : D(rec)}</dd></div><div><dt>دفعت</dt><dd>${paid} من ${g.count}</dd></div><div><dt>باقي عليك</dt><dd>${M((g.count - paid) * g.share)}</dd></div><div><dt>القسط الجاي</dt><dd>${nx ? when(nx.due) : 'خلصت'}</dd></div></dl>${g.note ? `<p class="msg">${esc(g.note)}</p>` : ''}
+        <div class="row">${nx ? `<button class="pri" data-a="pay" data-k="gam" data-id="${g.id}" data-n="${nx.n}">دفعت قسط ${nx.n + 1}</button>` : ''}${got ? '' : `<button data-a="pay" data-k="gamin" data-id="${g.id}" data-n="0">قبضت الجمعية</button>`}</div></article>`;
+      }).join('') || empty('ضيف الجمعية: القسط، وعدد الأدوار، ودورك كام. وهنحسب ميعاد القبض والباقي.', 'gamF', 'أضف جمعية');
+    },
+    plan(t0) {
+      const set = C.done(db);
+      return db.plans.filter(p => !p.closed).map(p => {
+        const s = C.schedule(db, 'plan', p, '9999-12-31', set), paid = s.filter(x => x.done).length, nx = s.find(x => !x.done), all = (p.down || 0) + p.installment * p.count, extra = p.price ? all - p.price : 0;
+        return `<article class="box"><header><div><h2>${esc(p.item)}</h2><p class="mute small">${esc(p.store || '')}</p></div><button data-a="planF" data-id="${p.id}">تعديل</button></header>
+        <div class="pips" ${c('plan')} aria-label="مدفوع ${paid} من ${p.count}">${s.slice(0, 60).map(x => `<i class="${x.done ? 'd' : x.due < t0 ? 'o' : ''}" title="${D(x.due)}">${x.n + 1}</i>`).join('')}</div>
+        <dl class="facts"><div><dt>القسط</dt><dd>${M(p.installment)}</dd></div>${p.price ? `<div><dt>سعر الكاش</dt><dd>${M(p.price)}</dd></div>` : ''}<div><dt>المقدم</dt><dd>${M(p.down || 0)}</dd></div><div><dt>الإجمالي بالقسط</dt><dd>${M(all)}</dd></div>${extra > 0 ? `<div><dt>زيادة التقسيط</dt><dd>${M(extra)} <span class="small">(${(extra / p.price * 100).toFixed(1)}%)</span></dd></div>` : ''}<div><dt>دفعت</dt><dd>${paid} من ${p.count}</dd></div><div><dt>باقي عليك</dt><dd>${M((p.count - paid) * p.installment)}</dd></div><div><dt>القسط الجاي</dt><dd>${nx ? when(nx.due) : 'خلص'}</dd></div><div><dt>آخر قسط</dt><dd>${D(C.dueOf(p, p.count - 1))}</dd></div></dl>${p.note ? `<p class="msg">${esc(p.note)}</p>` : ''}
+        ${nx ? `<button class="pri" data-a="pay" data-k="plan" data-id="${p.id}" data-n="${nx.n}">دفعت قسط ${nx.n + 1}</button>` : ''}</article>`;
+      }).join('') || empty('شاري حاجة بالقسط؟ اكتب السعر والمقدم والقسط، وهنوضح لك الزيادة والباقي.', 'planF', 'أضف قسط');
+    },
+    debt() {
+      const L = db.debts.filter(d => !d.closed), sum = t => L.filter(d => d.type === t).reduce((s, d) => s + C.debtLeft(db, d), 0);
+      const row = d => { const p = C.debtPaid(db, d), l = C.debtLeft(db, d); return `<article class="box"><header><div><h2>${esc(d.person)}</h2><p class="mute small">${d.due ? 'الميعاد ' + when(d.due) : 'من غير ميعاد'}${d.note ? '، ' + esc(d.note) : ''}</p></div><button data-a="debtF" data-id="${d.id}">تعديل</button></header><div class="meter" ${c('debt')}><i style="width:${Math.min(100, p / d.total * 100)}%"></i></div><dl class="facts"><div><dt>المبلغ</dt><dd>${M(d.total)}</dd></div><div><dt>${d.type === 'owed' ? 'سددت' : 'رجع لك'}</dt><dd>${M(p)}</dd></div><div><dt>الباقي</dt><dd>${l ? M(l) : 'خلص'}</dd></div></dl>${l ? `<button class="pri" data-a="pay" data-k="${d.type === 'owed' ? 'debt' : 'lent'}" data-id="${d.id}" data-n="0">${d.type === 'owed' ? 'سددت جزء أو الكل' : 'استلمت جزء أو الكل'}</button>` : ''}</article>`; };
+      return L.length ? ['owed', 'lent'].map(t => { const l = L.filter(d => d.type === t); return l.length ? `<section class="sec" style="margin-top:12px"><header><h2>${t === 'owed' ? 'عليك' : 'ليك'}</h2><span>${M(sum(t))}</span></header>${l.map(row).join('')}</section>` : ''; }).join('') : empty('سجّل الفلوس اللي عليك أو اللي ليك عند حد.', 'debtF', 'أضف دين');
+    },
+    bill() {
+      const set = C.done(db), t0 = T();
+      const l = db.bills.filter(b => !b.closed);
+      return l.length ? `<ul class="list">${l.map(b => { const nx = C.schedule(db, 'bill', b, C.addDays(t0, 800), set).find(x => !x.done); return `<li><i class="dot" ${c('bill')}></i><div class="t"><b>${esc(b.name)}</b><small>${freqName(b)}، ${b.stoppedAt ? 'متوقفة' : nx ? when(nx.due) : 'خلصت'}</small></div><span class="m">${num(b.amount)}</span>${nx ? `<button data-a="pay" data-k="bill" data-id="${b.id}" data-n="${nx.n}">دفعت</button>` : ''}<button data-a="billF" data-id="${b.id}">تعديل</button></li>`; }).join('')}</ul>` : empty('ضيف الإيجار والنت والكهربا وأي اشتراك بيتكرر.', 'billF', 'أضف فاتورة');
+    }
+  };
+  const freqName = p => p.freq === 'once' ? 'مرة واحدة' : p.freq === 'week' ? 'كل أسبوع' : p.every === 12 ? 'كل سنة' : p.every === 3 ? 'كل 3 شهور' : p.every > 1 ? `كل ${p.every} شهور` : 'كل شهر';
+
+  /* ---------- النماذج ---------- */
+  const sheet = $('#sheet');
+  function closeSheet() { if (sheet.open) sheet.close(); }
+  function open(title, body) {
+    sheet.innerHTML = `<div class="sh"><header><h2 id="sheetTitle">${title}</h2><button class="x" type="button" data-a="close" aria-label="إغلاق">${ic('x')}</button></header>${body}</div>`;
+    if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0;
+  }
+  function ask(title, text, okText, danger) {
+    return new Promise(res => {
+      const d = $('#ask');
+      d.innerHTML = `<form method="dialog" class="sh"><h2>${title}</h2><p style="margin-top:8px">${text}</p><div class="act"><button value="y" class="${danger ? 'del' : 'pri'}">${okText}</button><button value="n" autofocus>رجوع</button></div></form>`;
+      d.returnValue = 'n'; d.onclose = () => res(d.returnValue === 'y'); d.showModal();
+    });
+  }
+  /** fields: {k,label,t,opts,v,req,hint,show,full,ph} — v للمبالغ بالقرش */
+  function form(o) {
+    const html = o.fields.map(f => {
+      const id = 'f_' + f.k, r = f.req ? 'required' : '', v = f.t === 'money' ? (f.v ? plain(f.v) : '') : f.v ?? '';
+      let i;
+      if (f.t === 'select') i = `<select id="${id}" name="${f.k}" ${r}>${f.opts.map(([a, b]) => `<option value="${esc(a)}" ${String(a) === String(v) ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
+      else if (f.t === 'check') return `<div class="full chk" data-f="${f.k}"><input type="checkbox" id="${id}" name="${f.k}" ${v ? 'checked' : ''}><label for="${id}">${f.label}</label></div>`;
+      else if (f.t === 'money') i = `<input id="${id}" name="${f.k}" inputmode="decimal" autocomplete="off" value="${esc(v)}" placeholder="0" ${r}>`;
+      else i = `<input id="${id}" name="${f.k}" type="${f.t || 'text'}" value="${esc(v)}" ${r} ${f.min != null ? `min="${f.min}"` : ''} ${f.max != null ? `max="${f.max}"` : ''} ${f.len ? `maxlength="${f.len}"` : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} placeholder="${esc(f.ph || '')}" autocomplete="off">`;
+      return `<div class="${f.full ? 'full' : ''} ${f.big ? 'amt full' : ''}" data-f="${f.k}"><label for="${id}">${f.label}</label>${i}${f.hint ? `<small>${f.hint}</small>` : ''}</div>`;
+    }).join('');
+    open(o.title, `${o.top || ''}<form id="sf" novalidate><div class="f">${html}</div><div class="pre" id="pre"></div><p class="err" id="err" role="alert" hidden></p><div class="act"><button class="pri">${o.ok || 'حفظ'}</button>${(o.extra || []).map(([l, , d], i) => `<button type="button" class="${d ? 'del' : ''}" data-x="${i}">${l}</button>`).join('')}</div></form>`);
+    const fm = $('#sf');
+    const vals = () => { const v = {}; o.fields.forEach(f => { const e = $('#f_' + f.k, fm); v[f.k] = f.t === 'check' ? e.checked : f.t === 'money' ? (e.value.trim() ? C.toMinor(e.value) : 0) : f.t === 'number' ? (e.value === '' ? null : Number(e.value)) : e.value.trim(); }); return v; };
+    const err = m => { const e = $('#err'); e.textContent = m; e.hidden = !m; if (m) e.scrollIntoView({ block: 'nearest' }); };
+    const upd = () => { const v = vals(); o.fields.forEach(f => { if (f.show) $(`[data-f="${f.k}"]`, fm).hidden = !f.show(v); }); try { $('#pre').innerHTML = o.preview ? o.preview(v) || '' : ''; } catch { $('#pre').innerHTML = ''; } };
+    fm.oninput = () => { err(''); upd(); }; fm.onchange = upd; upd();
+    fm.onsubmit = async e => {
+      e.preventDefault(); const v = vals(), b = $('.pri', fm);
+      for (const f of o.fields) {
+        if (f.show && !f.show(v)) continue; const x = v[f.k];
+        if (f.t === 'money' && (!Number.isFinite(x) || x < 0)) return bad(f, 'اكتب ' + f.label + ' كرقم، مثال: 1500.');
+        if (f.req && !x) return bad(f, 'اكتب ' + f.label + '.');
+        if (f.t === 'number' && x != null && (!Number.isInteger(x) || (f.min != null && x < f.min) || (f.max != null && x > f.max))) return bad(f, `${f.label} لازم يكون من ${f.min ?? 0} لـ ${f.max ?? 'أي رقم'}.`);
+        if (f.t === 'date' && x && !C.validDate(x)) return bad(f, 'التاريخ مش صحيح.');
+      }
+      if (b.disabled) return; b.disabled = true;
+      try { const r = await o.save(v); if (r !== false) { if ($('#sf') === fm) closeSheet(); if (typeof r === 'string') toast(r); } }
+      catch (x) { if (!x.user) console.error(x); err(x.user ? x.message : 'حصلت مشكلة ومتحفظش حاجة. جرّب تاني.'); } finally { b.disabled = false; }
+      function bad(f, m) { err(m); $('#f_' + f.k, fm).focus(); }
+    };
+    fm.onclick = async e => { const x = e.target.closest('[data-x]'); if (!x) return; try { await o.extra[x.dataset.x][1](vals()); } catch (er) { err(er.user ? er.message : 'حصلت مشكلة. جرّب تاني.'); } };
+    if (matchMedia('(min-width:700px)').matches) { const f = fm.querySelector('input:not([type=checkbox])'); f && f.focus(); }
+  }
+  const accOpts = (cards, only) => db.accounts.filter(a => !a.archived && (!only || only(a))).map(a => [a.id, a.name]).concat(cards ? db.cards.filter(k => acc(k.accountId) && !acc(k.accountId).archived).map(k => ['card:' + k.id, `${k.name} (من ${accName(k.accountId)})`]) : []);
+  const catOpts = k => db.categories.filter(x => x.kind === k && !x.archived).map(x => [x.id, x.name]);
+  const src = v => { if (!v.startsWith('card:')) return { accountId: v, cardId: null }; const k = db.cards.find(x => 'card:' + x.id === v); return { accountId: k.accountId, cardId: k.id }; };
+  const lastAcc = () => { const t = sorted().find(x => C.live(x) && acc(x.accountId) && !acc(x.accountId).archived); return t ? t.accountId : 'cash'; };
+  /** الحسابات اللي هتبقى بالسالب بعد الحركة */
+  function minus(d, exceptId) {
+    const st = C.clone(db); try { if (exceptId) C.reverse(st, exceptId); const before = C.balances(st); C.post(st, { ...d, link: null, ref: '' }); const b = C.balances(st); return st.accounts.filter(a => a.type !== 'credit' && b[a.id] < 0 && b[a.id] < before[a.id]).map(a => `رصيد ${esc(a.name)} هيبقى ${M(b[a.id], 'bad')}`); } catch { return []; }
+  }
+  const warnTx = (d, ex) => { const w = minus(d, ex), s = d.amount > 0 && C.similar(db, { ...d, exceptId: ex }); return w.concat(s ? [`فيه حركة قريبة بنفس المبلغ: ${esc(s.desc || cat(s.cat) || 'تحويل')} يوم ${D(s.date)}`] : []).map(x => `<p class="warn">تنبيه: ${x}.</p>`).join(''); };
+
+  function txForm(p = {}, o = {}) {
+    const types = [['expense', 'مصروف'], ['income', 'دخل'], ['transfer', 'تحويل بين حساباتي أو سحب نقدي']].concat(['in', 'out'].includes(p.type) || o.settle ? [['in', 'فلوس دخلت ومش دخل (استرداد، سلفة)'], ['out', 'فلوس خرجت ومش مصروف']] : []);
+    const mk = v => { const s = src(v.accountId); return { type: v.type, amount: v.amount, fee: v.fee, date: v.date, ...s, toAccountId: v.toAccountId, cat: v.type === 'income' ? v.catI : v.catE, desc: v.desc }; };
+    form({
+      title: o.title || 'سجّل حركة', ok: o.ok || 'سجّل', top: o.top,
+      fields: [
+        { k: 'type', label: 'النوع', t: 'select', opts: o.pickType ? [['', 'اختار النوع']].concat(types) : types, v: p.type ?? 'expense', full: 1, req: 1 },
+        { k: 'amount', label: 'المبلغ', t: 'money', v: p.amount, req: 1, big: 1 },
+        { k: 'accountId', label: 'الحساب أو البطاقة', t: 'select', opts: (o.pickAcc ? [['', 'اختار الحساب']] : []).concat(accOpts(true)), v: p.cardId ? 'card:' + p.cardId : p.accountId ?? lastAcc(), req: 1 },
+        { k: 'toAccountId', label: 'إلى حساب', t: 'select', opts: [['', 'اختار الحساب']].concat(accOpts()), v: p.toAccountId, show: v => v.type === 'transfer', req: 1 },
+        { k: 'catE', label: 'نوع المصروف', t: 'select', opts: catOpts('expense'), v: p.cat || 'food', show: v => v.type === 'expense' },
+        { k: 'catI', label: 'نوع الدخل', t: 'select', opts: catOpts('income'), v: p.cat || 'extra', show: v => v.type === 'income' },
+        { k: 'date', label: 'التاريخ', t: 'date', v: p.date || T(), req: 1 },
+        { k: 'fee', label: 'رسوم (لو فيه)', t: 'money', v: p.fee },
+        { k: 'desc', label: 'الوصف', v: p.desc, full: 1, len: 120, ph: 'مثال: غدا مع أصحابي' }
+      ],
+      preview: v => v.amount > 0 && v.accountId ? warnTx(mk(v), o.editId) : '',
+      save: v => { if (v.type === 'transfer' && v.accountId.startsWith('card:')) v.accountId = src(v.accountId).accountId; return o.save ? o.save(mk(v)) : (commit(s => C.post(s, mk(v))), 'اتسجلت'); }
+    });
+  }
+  function txView(id) {
+    const t = db.txs.find(x => x.id === id); if (!t) return;
+    const L = { income: 'دخل', expense: 'مصروف', transfer: 'تحويل', in: 'فلوس دخلت (مش محسوبة دخل)', out: 'فلوس خرجت (مش محسوبة مصروف)' }, k = db.cards.find(x => x.id === t.cardId), row = (a, b) => b ? `<div><dt>${a}</dt><dd>${b}</dd></div>` : '';
+    open(L[t.type], `<p style="font-size:28px">${M(t.amount)}</p>${C.live(t) ? '' : '<p class="bad">الحركة دي ملغية ومش محسوبة.</p>'}<dl class="facts">${row('الوصف', esc(t.desc))}${row('النوع', esc(cat(t.cat)))}${row(t.type === 'transfer' ? 'من' : 'الحساب', esc(accName(t.accountId)))}${row('إلى', t.toAccountId && esc(accName(t.toAccountId)))}${row('البطاقة', k && esc(k.name))}${row('التاريخ', D(t.date))}${row('الرسوم', t.fee && M(t.fee))}${row('رقم المرجع', t.ref && `<span class="m">${esc(t.ref)}</span>`)}${row('المصدر', { manual: 'إدخال يدوي', quick: 'تسجيل بالكلام', cib: 'رسالة CIB', vf: 'رسالة Vodafone Cash', other: 'رسالة', import: 'النسخة القديمة' }[t.source])}${row('اتسجلت', D(C.iso(new Date(t.createdAt))))}</dl>
+    ${C.live(t) ? `<div class="act">${t.link ? '' : `<button data-a="txE" data-id="${t.id}">تعديل</button>`}<button class="del" data-a="txX" data-id="${t.id}">ألغِ الحركة</button></div><p class="mute small">${t.link ? 'الحركة مربوطة بالتزام. لو لغيتها، الالتزام هيرجع مستحق.' : 'الإلغاء بيرجع الرصيد، والحركة بتفضل ظاهرة كملغية.'}</p>` : ''}`);
+  }
+
+  /* الدفع والاستلام لكل أنواع الالتزامات */
+  function payForm(k, id, n) {
+    const F0 = { gam: 'gams', gamin: 'gams', plan: 'plans', bill: 'bills', debt: 'debts', lent: 'debts', income: 'incomes', card: 'accounts' }[k], p = db[F0].find(x => x.id === id); if (!p) return;
+    const inn = ['income', 'gamin', 'lent'].includes(k), nm = p.name || p.item || p.person, b = C.balances(db);
+    const amount = { gam: p.share, gamin: k === 'gamin' && C.gamTotal(p), plan: p.installment, bill: p.amount, income: p.amount, card: k === 'card' && Math.max(0, -b[id]), debt: k === 'debt' && C.debtLeft(db, p), lent: k === 'lent' && C.debtLeft(db, p) }[k];
+    const def = p.cardId ? 'card:' + p.cardId : p.accountId && acc(p.accountId) && !acc(p.accountId).archived ? p.accountId : lastAcc();
+    const mk = v => {
+      const s = src(v.accountId), base = { amount: v.amount, date: v.date, ...s, link: { kind: k === 'lent' ? 'debt' : k, id, n } };
+      if (k === 'income') return { ...base, type: 'income', cat: p.kind === 'salary' ? 'salary' : p.kind || 'extra', desc: nm };
+      if (k === 'plan' || k === 'bill') return { ...base, type: 'expense', cat: p.cat || (k === 'plan' ? 'installments' : 'bills'), desc: nm + (k === 'plan' ? ` (قسط ${n + 1} من ${p.count})` : '') };
+      if (k === 'card') return { ...base, link: null, type: 'transfer', toAccountId: id, desc: 'سداد ' + nm };
+      return { ...base, type: inn ? 'in' : 'out', desc: { gam: `${nm} (قسط ${n + 1})`, gamin: 'قبض ' + nm, debt: 'سداد دين ' + nm, lent: 'رجوع فلوس من ' + nm }[k] };
+    };
+    form({
+      title: { gam: `قسط ${n + 1}: `, gamin: 'قبض ', plan: `قسط ${n + 1}: `, bill: '', debt: 'سداد ', lent: 'استلام من ', income: 'استلام ', card: 'سداد ' }[k] + esc(nm), ok: inn ? 'أكّد الاستلام' : 'أكّد الدفع',
+      fields: [
+        { k: 'amount', label: 'المبلغ', t: 'money', v: amount, req: 1, big: 1, hint: ['debt', 'lent'].includes(k) ? 'تقدر تكتب جزء من المبلغ' : k === 'income' ? 'عدّله لو نزل أقل أو أكتر' : '' },
+        { k: 'accountId', label: inn ? 'دخلت على' : 'دفعت من', t: 'select', opts: accOpts(!inn && k !== 'card', a => k === 'card' ? a.type !== 'credit' : ['plan', 'bill'].includes(k) || a.type !== 'credit'), v: def, req: 1 },
+        { k: 'date', label: 'التاريخ', t: 'date', v: T(), req: 1 }],
+      preview: v => { const w = minus(mk(v)).map(x => `<p class="warn">تنبيه: ${x}.</p>`).join(''); return (['debt', 'lent'].includes(k) && v.amount > 0 && v.amount < amount ? `<p>الباقي بعدها ${M(amount - v.amount)}</p>` : '') + w; },
+      extra: ['income', 'bill'].includes(k) ? [[k === 'income' ? 'مش هينزل المرة دي' : 'مش عليّا المرة دي', async () => { commit(s => { const x = s[F0].find(y => y.id === id); x.skip = (x.skip || []).concat(n); C.audit(s, 'save', F0, id, null, { name: nm }, 'تخطي ميعاد ' + C.dueOf(p, n)); }); closeSheet(); toast('اتخطينا المرة دي'); }]] : [],
+      save: v => { if (['debt', 'lent', 'card'].includes(k) && v.amount > amount) C.fail(`المبلغ أكبر من الباقي (${num(amount)} ج.م).`); commit(s => C.post(s, mk(v))); return inn ? 'اتسجل الاستلام' : 'اتسجل الدفع'; }
+    });
+  }
+
+  /* حفظ أي كيان (حساب، جمعية، قسط...) مع سجل تعديل */
+  function put(key, id, data) {
+    commit(s => { const i = s[key].findIndex(x => x.id === id), nm = data.name || data.item || data.person || data.title; if (i < 0) { data.id = C.uid(); s[key].push(data); C.audit(s, 'save', key, data.id, null, { name: nm }); } else { const b = s[key][i]; s[key][i] = { ...b, ...data }; C.audit(s, 'save', key, id, { ...b, skip: undefined }, { name: nm }, 'تعديل'); } });
+    return 'اتحفظ';
+  }
+  async function drop(key, id, name) {
+    const used = db.txs.some(t => t.link && t.link.id === id);
+    if (!await ask(used ? 'تقفله؟' : 'تحذفه؟', used ? `${esc(name)} عليه حركات متسجلة. هنخفيه من الالتزامات وهتفضل حركاته في السجل.` : `${esc(name)} هيتحذف.`, used ? 'اقفله' : 'احذفه', true)) return;
+    commit(s => { if (used) s[key].find(x => x.id === id).closed = true; else s[key] = s[key].filter(x => x.id !== id); C.audit(s, used ? 'close' : 'remove', key, id, null, { name }); });
+    closeSheet(); toast(used ? 'اتقفل' : 'اتحذف');
+  }
+  const rm = (key, x) => x ? [['حذف', () => drop(key, x.id, x.name || x.item || x.person), true]] : [];
+  const FREQ = [['1', 'كل شهر'], ['3', 'كل 3 شهور'], ['12', 'كل سنة'], ['week', 'كل أسبوع']];
+  const fr = v => v === 'once' ? { freq: 'once', every: 1 } : v === 'week' ? { freq: 'week', every: 1 } : { freq: 'month', every: Number(v) };
+  const frv = p => !p ? '1' : p.freq === 'month' ? String(p.every || 1) : p.freq;
+  const g = (key, id) => db[key].find(x => x.id === id);
+
+  const ACT = {
+    close: closeSheet, go: d => go(d.p, d.t), hush: () => { notice = ''; render(); }, tab: d => { tab = d.t; render(); }, moreTx: () => { lim += 300; drawTx(); },
+    more: () => open('المزيد', `<ul class="list">${PAGES.slice(3).map(([id, n, i]) => `<li class="tap"><button class="tapb" data-a="go" data-p="${id}">${ic(i)}<div class="t"><b>${n}</b></div>${id === 'msg' && waiting() ? `<i class="badge" style="font-style:normal">${waiting()}</i>` : ''}</button></li>`).join('')}</ul>`),
+    new: () => menu('أضف', [['txF', 'مصروف', 't="expense"'], ['txF', 'دخل وصل', 't="income"'], ['txF', 'تحويل أو سحب نقدي', 't="transfer"'], ['newDue', 'جمعية أو قسط أو دين أو فاتورة'], ['incF', 'مرتب أو دخل ثابت'], ['accF', 'حساب بنكي أو محفظة'], ['cardF', 'بطاقة بنكية']]),
+    newDue: () => menu('أضف التزام', [['gamF', 'جمعية'], ['planF', 'حاجة شاريها بالقسط'], ['debtF', 'دين عليك أو ليك'], ['billF', 'فاتورة أو اشتراك أو إيجار']]),
+    txF: d => txForm({ type: d.t || 'expense' }), tx: d => txView(d.id), pay: d => payForm(d.k, d.id, Number(d.n)),
+    txE: d => { const t = g('txs', d.id); txForm(t, { title: 'تعديل الحركة', ok: 'احفظ التعديل', editId: t.id, save: v => { commit(s => C.amend(s, t.id, v)); return 'اتعدلت'; } }); },
+    txX: async d => { if (await ask('تلغي الحركة؟', 'الرصيد هيرجع زي ما كان قبلها، والحركة هتفضل في السجل كملغية.', 'ألغِ الحركة', true)) { commit(s => C.reverse(s, d.id, 'إلغاء')); closeSheet(); toast('الحركة اتلغت'); } },
+
+    accF: d => {
+      const a = g('accounts', d.id), used = a && db.txs.some(t => t.accountId === a.id || t.toAccountId === a.id), isC = v => (a ? a.type : v.type) === 'credit';
+      form({
+        title: a ? 'تعديل ' + esc(a.name) : 'أضف حساب', fields: [
+          { k: 'name', label: 'اسم الحساب', v: a && a.name, req: 1, len: 40, ph: 'مثال: البنك الأهلي', full: 1 },
+          ...(a && ['credit', 'prepaid'].includes(a.type) ? [] : [{ k: 'type', label: 'النوع', t: 'select', opts: [['bank', 'حساب بنكي'], ['wallet', 'محفظة موبايل'], ['cash', 'كاش'], ['saving', 'ادخار']], v: a ? a.type : 'bank' }]),
+          { k: 'bank', label: 'البنك', v: a && a.bank, len: 40, show: v => ['bank', 'saving', 'credit', 'prepaid'].includes(a && !v.type ? a.type : v.type) },
+          { k: 'last4', label: 'آخر 4 أرقام', v: a && a.last4, len: 4, mode: 'numeric', hint: 'عشان نعرف رسائل الحساب', show: v => v.type !== 'cash' },
+          ...(a ? [] : [{ k: 'opening', label: 'الرصيد دلوقتي', t: 'money', big: 1 }]),
+          ...(isC({}) ? [{ k: 'limit', label: 'الحد الائتماني', t: 'money', v: a.limit }, { k: 'dueDay', label: 'يوم السداد', t: 'number', min: 1, max: 31, v: a.dueDay }] : [])],
+        extra: a ? [[a.archived ? 'افتح الحساب' : used ? 'اقفل الحساب' : 'حذف', async () => {
+          if (!a.archived && C.balances(db)[a.id] !== 0) C.fail('الحساب فيه رصيد. حوّله أو اضبطه على صفر الأول.');
+          if (!a.archived && db.cards.some(k => k.accountId === a.id)) C.fail('فيه بطاقة مربوطة بالحساب ده. احذفها الأول.');
+          const linked = ['gams', 'plans', 'bills', 'incomes'].some(k => db[k].some(x => !x.closed && x.accountId === a.id));
+          if (!a.archived && linked) C.fail('فيه مرتب أو التزام مربوط بالحساب ده. غيّر حسابه الأول.');
+          commit(s => { if (!used && !a.archived && s.accounts.length > 1 && !['gams', 'plans', 'bills', 'incomes'].some(k => s[k].some(x => x.accountId === a.id))) s.accounts = s.accounts.filter(x => x.id !== a.id); else s.accounts.find(x => x.id === a.id).archived = !a.archived; C.audit(s, 'close', 'accounts', a.id, null, { name: a.name }); }); closeSheet();
+        }, !a.archived]] : [],
+        save: v => { chk4(v.last4); const n = { name: v.name, bank: v.bank, last4: C.digits(v.last4), ...(v.type ? { type: v.type } : {}), ...(isC({}) ? { limit: v.limit, dueDay: v.dueDay } : {}) }; if (!a) Object.assign(n, { opening: v.opening, openDate: T() }); return put('accounts', a && a.id, n); }
+      });
+    },
+    accV: d => {
+      const a = g('accounts', d.id), b = C.balances(db)[a.id], l = sorted().filter(t => C.live(t) && (t.accountId === a.id || t.toAccountId === a.id)).slice(0, 8), cr = a.type === 'credit';
+      open(esc(a.name), `<p class="mute">${ATY[a.type]}${a.bank ? '، ' + esc(a.bank) : ''}</p><p style="font-size:30px">${cr ? 'عليك ' + M(Math.max(0, -b)) : M(b, b < 0 ? 'bad' : '')}</p>${cr && a.limit ? `<div class="meter"><i style="width:${Math.min(100, Math.max(0, -b / a.limit * 100))}%"></i></div><p class="small mute">الحد ${num(a.limit)}، فاضل ${num(a.limit + b)} ج.م</p>` : ''}
+      <div class="act">${cr && b < 0 ? `<button class="pri" data-a="pay" data-k="card" data-id="${a.id}" data-n="0">سدد البطاقة</button>` : ''}${a.archived ? '' : `<button data-a="adj" data-id="${a.id}">اضبط الرصيد</button>`}<button data-a="accF" data-id="${a.id}">تعديل البيانات</button></div>
+      <h3 class="day">آخر الحركات</h3>${l.length ? `<ul class="list">${l.map(txRow).join('')}</ul>` : '<p class="mute">مفيش حركات على الحساب ده.</p>'}`);
+    },
+    adj: d => {
+      const a = g('accounts', d.id), b = C.balances(db)[a.id], cr = a.type === 'credit', used = db.txs.some(t => t.accountId === a.id || t.toAccountId === a.id);
+      form({
+        title: 'اضبط رصيد ' + esc(a.name), fields: [{ k: 'v', label: cr ? 'عليك كام على البطاقة دلوقتي؟' : 'معاك كام فيه دلوقتي؟', t: 'money', v: Math.abs(b), big: 1 }],
+        preview: v => { const x = (cr ? -v.v : v.v) - b; return used && x ? `الفرق ${signed(x)} ج.م هيتسجل كضبط رصيد، ومش هيتحسب دخل ولا مصروف.` : ''; },
+        save: v => { const x = (cr ? -v.v : v.v) - b; if (!x) return 'الرصيد زي ما هو'; commit(s => { if (used) C.post(s, { type: x > 0 ? 'in' : 'out', amount: Math.abs(x), date: T(), accountId: a.id, desc: 'ضبط رصيد', link: { kind: 'adjust', id: a.id, n: 0 } }); else { s.accounts.find(y => y.id === a.id).opening = cr ? -v.v : v.v; C.audit(s, 'save', 'accounts', a.id, { opening: a.opening }, { name: a.name }, 'رصيد افتتاحي'); } }); return 'الرصيد اتظبط'; }
+      });
+    },
+    cardF: d => {
+      const k = g('cards', d.id), banks = accOpts(false, a => ['bank', 'saving', 'wallet'].includes(a.type));
+      form({
+        title: k ? 'تعديل البطاقة' : 'أضف بطاقة', fields: [
+          ...(k ? [] : [{ k: 'kind', label: 'نوع البطاقة', t: 'select', full: 1, opts: [['debit', 'خصم مباشر من حسابي'], ['credit', 'ائتمان (كريديت)'], ['prepaid', 'مدفوعة مقدماً']], v: 'debit' }]),
+          { k: 'name', label: 'اسم البطاقة', v: k && k.name, req: 1, len: 40, ph: 'مثال: فيزا CIB' },
+          { k: 'last4', label: 'آخر 4 أرقام', v: k && k.last4, len: 4, mode: 'numeric' },
+          { k: 'accountId', label: 'بتخصم من', t: 'select', opts: banks, v: k ? k.accountId : (banks[0] || [])[0], show: v => k || v.kind === 'debit', full: 1 },
+          ...(k ? [] : [{ k: 'limit', label: 'الحد الائتماني', t: 'money', show: v => v.kind === 'credit' }, { k: 'dueDay', label: 'يوم السداد من الشهر', t: 'number', min: 1, max: 31, show: v => v.kind === 'credit' },
+            { k: 'owe', label: 'عليك كام عليها دلوقتي؟', t: 'money', show: v => v.kind === 'credit', full: 1 }, { k: 'bal', label: 'الرصيد عليها', t: 'money', show: v => v.kind === 'prepaid', full: 1 }])],
+        extra: k ? [['حذف', () => drop('cards', k.id, k.name), true]] : [],
+        save: v => { chk4(v.last4); const l4 = C.digits(v.last4); if (k || v.kind === 'debit') { if (!v.accountId) C.fail('ضيف الحساب البنكي الأول، وبعدها اربط البطاقة بيه.'); return put('cards', k && k.id, { name: v.name, last4: l4, accountId: v.accountId }); } return put('accounts', null, { name: v.name, type: v.kind, last4: l4, opening: v.kind === 'credit' ? -v.owe : v.bal, openDate: T(), ...(v.kind === 'credit' ? { limit: v.limit, dueDay: v.dueDay } : {}) }); }
+      });
+    },
+    incF: d => {
+      const p = g('incomes', d.id), net = v => v.base ? v.base + v.plus - v.minus : v.amount, sal = v => v.kind === 'salary';
+      form({
+        title: p ? 'تعديل ' + esc(p.name) : 'أضف مرتب أو دخل ثابت', fields: [
+          { k: 'kind', label: 'النوع', t: 'select', opts: [['salary', 'مرتب'], ['extra', 'دخل إضافي'], ['bonus', 'مكافأة'], ['otherin', 'دخل آخر']], v: p ? p.kind : 'salary' },
+          { k: 'name', label: 'الاسم', v: p ? p.name : 'المرتب', req: 1, len: 40 },
+          { k: 'employer', label: 'جهة العمل', v: p && p.employer, len: 60, show: sal, full: 1 },
+          { k: 'base', label: 'الأساسي', t: 'money', v: p && p.base, show: sal, hint: 'سيبه فاضي لو تعرف الصافي بس' }, { k: 'plus', label: 'بدلات وإضافي', t: 'money', v: p && p.plus, show: v => sal(v) && v.base },
+          { k: 'minus', label: 'خصومات وتأمينات', t: 'money', v: p && p.minus, show: v => sal(v) && v.base },
+          { k: 'amount', label: 'الصافي', t: 'money', v: p && p.amount, show: v => !sal(v) || !v.base, big: 1 },
+          { k: 'every', label: 'بيتكرر', t: 'select', opts: FREQ.concat([['once', 'مرة واحدة']]), v: frv(p) }, { k: 'first', label: p ? 'أول ميعاد' : 'الميعاد الجاي', t: 'date', v: p && p.first, req: 1 },
+          { k: 'accountId', label: 'بينزل على', t: 'select', opts: accOpts(false, a => a.type !== 'credit'), v: p ? p.accountId : (db.accounts.find(a => a.type === 'bank' && !a.archived) || {}).id, full: 1 }],
+        preview: v => sal(v) && v.base ? `الصافي ${M(net(v))}` : '', extra: rm('incomes', p),
+        save: v => { const b = sal(v) && v.base, n = b ? net(v) : v.amount; if (!(n > 0)) C.fail('الصافي لازم يكون أكبر من صفر.'); return put('incomes', p && p.id, { kind: v.kind, name: v.name, employer: v.employer, base: b ? v.base : 0, plus: b ? v.plus : 0, minus: b ? v.minus : 0, amount: n, first: v.first, accountId: v.accountId, ...fr(v.every) }); }
+      });
+    },
+    gamF: d => {
+      const p = g('gams', d.id);
+      form({
+        title: p ? 'تعديل ' + esc(p.name) : 'أضف جمعية', fields: [
+          { k: 'name', label: 'اسم الجمعية', v: p && p.name, req: 1, len: 40, ph: 'مثال: جمعية الشغل' }, { k: 'organizer', label: 'مع مين؟', v: p && p.organizer, len: 40, ph: 'اسم اللي ماسكها' },
+          { k: 'share', label: 'القسط', t: 'money', v: p && p.share, req: 1 }, { k: 'freq', label: 'بتدفع', t: 'select', opts: [['month', 'كل شهر'], ['week', 'كل أسبوع']], v: p ? p.freq : 'month' },
+          { k: 'count', label: 'عدد الأدوار', t: 'number', min: 2, max: 200, v: p && p.count, req: 1 }, { k: 'turn', label: 'دورك في القبض', t: 'number', min: 1, max: 200, v: p && p.turn, req: 1 },
+          { k: 'first', label: 'تاريخ أول قسط', t: 'date', v: p && p.first, req: 1 }, { k: 'paidBefore', label: 'دفعت كام قسط قبل كده؟', t: 'number', min: 0, max: 200, v: p ? p.paidBefore : 0, hint: 'مش هيتخصموا من رصيدك' },
+          { k: 'receiveDate', label: 'ميعاد القبض (لو مختلف)', t: 'date', v: p && p.receiveDate }, { k: 'accountId', label: 'بتدفع من', t: 'select', opts: accOpts(false, a => a.type !== 'credit'), v: p ? p.accountId : 'cash' },
+          { k: 'receivedBefore', label: 'قبضتها خلاص قبل كده', t: 'check', v: p && p.receivedBefore }, { k: 'note', label: 'ملاحظات', v: p && p.note, full: 1, len: 200 }],
+        preview: v => v.share && v.count ? `هتقبض ${M(v.share * v.count)}${v.first && v.turn ? ' يوم ' + D(v.receiveDate || C.dueOf({ first: v.first, freq: v.freq, every: 1 }, v.turn - 1)) : ''}` : '', extra: rm('gams', p),
+        save: v => { if (v.turn > v.count) C.fail('دورك أكبر من عدد الأدوار.'); if (v.paidBefore > v.count) C.fail('الأقساط المدفوعة أكبر من عدد الأدوار.'); return put('gams', p && p.id, { ...v, paidBefore: v.paidBefore || 0, every: 1 }); }
+      });
+    },
+    planF: d => {
+      const p = g('plans', d.id);
+      form({
+        title: p ? 'تعديل ' + esc(p.item) : 'أضف حاجة بالقسط', fields: [
+          { k: 'item', label: 'اشتريت إيه؟', v: p && p.item, req: 1, len: 60, ph: 'مثال: موبايل' }, { k: 'store', label: 'منين؟', v: p && p.store, len: 60, ph: 'المحل أو شركة التقسيط' },
+          { k: 'price', label: 'سعر الكاش', t: 'money', v: p && p.price, hint: 'عشان نحسب زيادة التقسيط' }, { k: 'down', label: 'المقدم', t: 'money', v: p && p.down },
+          { k: 'installment', label: 'القسط', t: 'money', v: p && p.installment, req: 1 }, { k: 'count', label: 'عدد الأقساط', t: 'number', min: 1, max: 360, v: p && p.count, req: 1 },
+          { k: 'every', label: 'بتدفع', t: 'select', opts: FREQ, v: frv(p) }, { k: 'first', label: 'تاريخ أول قسط', t: 'date', v: p && p.first, req: 1 },
+          { k: 'paidBefore', label: 'دفعت كام قسط قبل كده؟', t: 'number', min: 0, max: 360, v: p ? p.paidBefore : 0, hint: 'مش هيتخصموا من رصيدك' }, { k: 'accountId', label: 'بتدفع من', t: 'select', opts: accOpts(true), v: p ? (p.cardId ? 'card:' + p.cardId : p.accountId) : lastAcc() },
+          { k: 'cat', label: 'نوع المصروف', t: 'select', opts: catOpts('expense'), v: p ? p.cat : 'installments', full: 1 },
+          ...(p ? [] : [{ k: 'payDown', label: 'دفعت المقدم النهارده، اخصمه من الحساب', t: 'check', show: v => v.down > 0 }]), { k: 'note', label: 'ملاحظات', v: p && p.note, full: 1, len: 200 }],
+        preview: v => { if (!v.installment || !v.count) return ''; const all = v.down + v.installment * v.count; return `الإجمالي ${M(all)}` + (v.price ? all >= v.price ? `، يعني زيادة ${M(all - v.price)} عن الكاش` : `، وده أقل من سعر الكاش. راجع الأرقام` : ''); }, extra: rm('plans', p),
+        save: v => {
+          if (v.paidBefore > v.count) C.fail('الأقساط المدفوعة أكبر من العدد.');
+          const pd = v.payDown && v.down > 0, s0 = src(v.accountId), x = { item: v.item, store: v.store, price: v.price, down: v.down, installment: v.installment, count: v.count, first: v.first, paidBefore: v.paidBefore || 0, ...s0, cat: v.cat, note: v.note, ...fr(v.every) };
+          if (p || !pd) return put('plans', p && p.id, x);
+          commit(s => { x.id = C.uid(); s.plans.push(x); C.audit(s, 'save', 'plans', x.id, null, { name: x.item }); C.post(s, { type: 'expense', amount: v.down, date: T(), ...s0, cat: v.cat, desc: 'مقدم ' + v.item, link: { kind: 'down', id: x.id, n: 0 } }); }); return 'اتحفظ والمقدم اتسجل';
+        }
+      });
+    },
+    debtF: d => {
+      const p = g('debts', d.id);
+      form({
+        title: p ? 'تعديل الدين' : 'أضف دين', fields: [
+          { k: 'type', label: 'الدين', t: 'select', opts: p ? [[p.type, p.type === 'owed' ? 'عليّا' : 'ليّا']] : [['owed', 'عليّا (مستلف)'], ['lent', 'ليّا (مسلّف حد)']], v: p ? p.type : 'owed' }, { k: 'person', label: 'مع مين؟', v: p && p.person, req: 1, len: 60 },
+          { k: 'total', label: 'المبلغ', t: 'money', v: p && p.total, req: 1, big: 1 }, { k: 'date', label: 'تاريخ الدين', t: 'date', v: p ? p.date : T(), req: 1 }, { k: 'due', label: 'ميعاد السداد', t: 'date', v: p && p.due },
+          { k: 'paidBefore', label: 'اتسدد منه قبل كده', t: 'money', v: p && p.paidBefore },
+          ...(p ? [] : [{ k: 'move', label: 'الفلوس اتحركت دلوقتي، سجّلها على حسابي', t: 'check' }, { k: 'accountId', label: 'الحساب', t: 'select', opts: accOpts(false, a => a.type !== 'credit'), v: 'cash', show: v => v.move, full: 1 }]), { k: 'note', label: 'ملاحظات', v: p && p.note, full: 1, len: 200 }],
+        preview: v => v.move && v.total ? (v.type === 'owed' ? 'هيزيد رصيدك بالمبلغ، ومش هيتحسب دخل.' : 'هينقص رصيدك بالمبلغ، ومش هيتحسب مصروف.') : '', extra: rm('debts', p),
+        save: v => {
+          const done = p ? C.debtPaid(db, p) - (p.paidBefore || 0) : 0; if (v.paidBefore + done > v.total) C.fail('المسدد أكبر من مبلغ الدين.');
+          const x = { type: v.type, person: v.person, total: v.total, date: v.date, due: v.due, paidBefore: v.paidBefore, note: v.note }; if (p || !v.move) return put('debts', p && p.id, x);
+          commit(s => { x.id = C.uid(); s.debts.push(x); C.audit(s, 'save', 'debts', x.id, null, { name: x.person }); C.post(s, { type: v.type === 'owed' ? 'in' : 'out', amount: v.total, date: v.date, accountId: v.accountId, desc: (v.type === 'owed' ? 'سلفة من ' : 'سلّفت ') + v.person, link: { kind: 'debtopen', id: x.id, n: 0 } }); }); return 'اتحفظ';
+        }
+      });
+    },
+    billF: d => {
+      const p = g('bills', d.id);
+      form({
+        title: p ? 'تعديل ' + esc(p.name) : 'أضف فاتورة أو اشتراك', fields: [
+          { k: 'name', label: 'الاسم', v: p && p.name, req: 1, len: 40, ph: 'مثال: إيجار الشقة' }, { k: 'amount', label: 'المبلغ', t: 'money', v: p && p.amount, req: 1 },
+          { k: 'every', label: 'بتتكرر', t: 'select', opts: FREQ.concat([['once', 'مرة واحدة']]), v: frv(p) }, { k: 'first', label: p ? 'أول ميعاد' : 'الميعاد الجاي', t: 'date', v: p && p.first, req: 1 },
+          { k: 'cat', label: 'نوع المصروف', t: 'select', opts: catOpts('expense'), v: p ? p.cat : 'bills' }, { k: 'accountId', label: 'بتدفع من', t: 'select', opts: accOpts(true), v: p ? (p.cardId ? 'card:' + p.cardId : p.accountId) : lastAcc() },
+          { k: 'count', label: 'عدد المرات', t: 'number', min: 1, max: 600, v: p && p.count, hint: 'سيبه فاضي لو مستمرة' }],
+        extra: (p ? [[p.stoppedAt ? 'شغّلها تاني' : 'وقّفها', () => { put('bills', p.id, { stoppedAt: p.stoppedAt ? null : T(), name: p.name }); closeSheet(); toast(p.stoppedAt ? 'اشتغلت تاني' : 'وقفت من النهارده'); }]] : []).concat(rm('bills', p)),
+        save: v => put('bills', p && p.id, { name: v.name, amount: v.amount, first: v.first, cat: v.cat, count: v.every === 'once' ? 1 : v.count, ...src(v.accountId), ...fr(v.every) })
+      });
+    },
+    budF: () => form({ title: 'ميزانية شهرية', ok: 'حفظ', top: '<p class="mute" style="margin-bottom:12px">اكتب الحد للأنواع اللي عايز تتابعها بس.</p>', fields: catOpts('expense').map(([k, n]) => ({ k: 'b_' + k, label: esc(n), t: 'money', v: db.budgets[k] })), save: v => { commit(s => { s.budgets = {}; Object.entries(v).forEach(([k, x]) => { if (x) s.budgets[k.slice(2)] = x; }); C.audit(s, 'save', 'budgets', '', null, { name: 'الميزانية' }); }); return 'الميزانية اتحفظت'; } }),
+    remF: () => form({ title: 'أضف تذكير', fields: [{ k: 'title', label: 'افتكر إيه؟', req: 1, full: 1, len: 80 }, { k: 'date', label: 'امتى؟', t: 'date', v: T(), req: 1 }, { k: 'rep', label: 'يتكرر', t: 'select', opts: [['', 'لا'], ['1', 'كل شهر'], ['12', 'كل سنة']] }], save: v => put('reminders', null, { title: v.title, date: v.date, rep: v.rep, done: false }) }),
+    remDone: d => { commit(s => { const r = s.reminders.find(x => x.id === d.id); if (r.rep) { do r.date = C.addMonths(r.date, Number(r.rep)); while (r.date <= T()); } else r.done = true; }); toast('تمام'); },
+    catF: d => { const p = g('categories', d.id); form({ title: p ? 'تعديل النوع' : 'أضف نوع', fields: [{ k: 'name', label: 'الاسم', v: p && p.name, req: 1, len: 30 }, ...(p ? [] : [{ k: 'kind', label: 'لإيه؟', t: 'select', opts: [['expense', 'مصروف'], ['income', 'دخل']] }])], extra: p && !['other', 'otherin', 'fees', 'salary', 'installments', 'bills', 'extra', 'bonus'].includes(p.id) ? [['إخفاء', () => { put('categories', p.id, { archived: true, name: p.name }); closeSheet(); toast('اتخفى من الاختيارات'); }, true]] : [], save: v => put('categories', p && p.id, v) }); },
+
+    msgF: d => {
+      const m = g('messages', d.id), type = { purchase: 'expense', incoming: '', withdraw: 'transfer', sent: '' }[m.kind] ?? '';
+      const cash = (db.accounts.find(a => a.type === 'cash' && !a.archived) || {}).id;
+      txForm({ type, amount: m.amount, fee: m.fee, date: m.date, accountId: m.accountId, cardId: m.cardId, toAccountId: m.kind === 'withdraw' ? cash : '', cat: type === 'expense' ? 'shopping' : null, desc: m.merchant || (m.kind === 'withdraw' ? 'سحب نقدي' : '') }, {
+        title: 'راجع الرسالة', ok: 'اعتمد وسجّل', settle: 1, pickType: 1, pickAcc: 1, top: `<p class="msg" style="margin-top:0">${esc(m.text)}</p>${m.flags.length ? `<p class="warn" style="margin-bottom:12px">${m.flags.map(f => FLAG[f]).join('، ')}.</p>` : ''}${m.kind === 'incoming' ? '<p class="small mute" style="margin-bottom:12px">لو الفلوس دي جاية من حساب تاني ليك، اختار «تحويل» واختار الحساب اللي خرجت منه.</p>' : ''}`,
+        save: async v => { if (m.flags.includes('failed') && !await ask('الفلوس اتحركت فعلاً؟', 'الرسالة شكلها عن عملية فاشلة أو ملغية. سجّلها بس لو الرصيد اتغيّر.', 'أيوه، سجّلها')) return false; commit(s => C.approve(s, m.id, v)); return 'اتسجلت'; }
+      });
+      // تحويل داخل: الرسالة بتاعة الحساب المستلم، فلما يختار "تحويل" نبدّل الطرفين
+      if (m.kind === 'incoming') $('#f_type').addEventListener('change', e => { if (e.target.value === 'transfer') { $('#f_toAccountId').value = m.accountId; $('#f_accountId').value = ''; } else if (m.accountId) $('#f_accountId').value = m.accountId; });
+    },
+    rej: d => { commit(s => C.reject(s, d.id)); toast('اترفضت، وتقدر ترجعها من الرسائل السابقة'); },
+    unrej: d => { commit(s => { const m = s.messages.find(x => x.id === d.id); m.status = 'pending'; C.audit(s, 'save', 'messages', m.id, null, null, 'رجوع للمراجعة'); }); },
+    access: () => Native.openAccess(),
+
+    mic: () => {
+      if (Native && Native.startVoice) return Native.startVoice();
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return toast('المتصفح ده مش بيدعم التسجيل بالصوت. جرّب Chrome، أو اكتب الجملة.');
+      if (ACT.rec) return ACT.rec.stop();
+      const r = ACT.rec = new SR(); r.lang = 'ar-EG'; r.interimResults = false; const b = $('.mic'); b.classList.add('on'); toast('اتكلم دلوقتي');
+      r.onresult = e => window.onVoice(e.results[0][0].transcript); r.onerror = e => toast(e.error === 'not-allowed' ? 'اسمح للمتصفح يستخدم المايك من إعدادات الموقع.' : e.error === 'network' ? 'التسجيل بالصوت محتاج إنترنت. اكتب الجملة بدالها.' : 'مسمعتش حاجة. جرّب تاني.'); r.onend = () => { ACT.rec = null; const x = $('.mic'); x && x.classList.remove('on'); };
+      try { r.start(); } catch { ACT.rec = null; b.classList.remove('on'); }
+    },
+
+    csv: () => {
+      const L = { income: 'دخل', expense: 'مصروف', transfer: 'تحويل', in: 'داخل (تسوية)', out: 'خارج (تسوية)' }, safe = v => { v = String(v ?? ''); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+      const rows = [['التاريخ', 'النوع', 'المبلغ', 'الرسوم', 'الحساب', 'إلى حساب', 'التصنيف', 'الوصف', 'المرجع', 'الحالة'], ...filteredTx().map(t => [t.date, L[t.type], t.amount / 100, t.fee / 100, accName(t.accountId), t.toAccountId ? accName(t.toAccountId) : '', cat(t.cat), t.desc, t.ref, C.live(t) ? '' : 'ملغية'])];
+      saveFile(`amwaly-${T()}.csv`, 'text/csv', '\ufeff' + rows.map(r => r.map(safe).join(',')).join('\r\n'));
+    },
+    ics: () => {
+      const t0 = T(), u = C.addDays(t0, 180), l = C.commitments(db, u, t0).filter(x => x.due >= t0).concat(C.expected(db, u, t0).filter(x => x.due >= t0)); if (!l.length) return toast('مفيش مواعيد جاية تتضاف.');
+      const e = s => String(s).replace(/[\\;,]/g, '\\$&').replace(/\n/g, ' '), st = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+      saveFile('amwaly-mawaeed.ics', 'text/calendar', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//amwaly//AR', ...l.flatMap(x => ['BEGIN:VEVENT', `UID:${x.kind}-${x.id}-${x.n}@amwaly`, 'DTSTAMP:' + st, 'DTSTART;VALUE=DATE:' + x.due.replace(/-/g, ''), 'SUMMARY:' + e(`${KIND[x.kind]}: ${x.title} (${num(x.amount)} ج.م)`), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + e(x.title), 'TRIGGER:-PT12H', 'END:VALARM', 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n'));
+      toast('افتح الملف على الموبايل وهيتضاف للتقويم');
+    },
+    backup: () => { commit(s => { s.settings.lastBackup = T(); }); saveFile(`amwaly-backup-${T()}.json`, 'application/json', JSON.stringify(C.pack(db))); },
+linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k: 'url', label: 'رابط Web app', req: 1, full: 1, ph: 'https://script.google.com/macros/s/.../exec' }, { k: 'key', label: 'مفتاح الربط', req: 1, full: 1, hint: 'من صفحة «الربط» في الشيت' }], save: v => { const x = { url: v.url, key: v.key }; if (!Sheet.valid(x)) C.fail('راجع الرابط والمفتاح. الرابط بيبدأ بـ https://script.google.com وآخره /exec.'); return linkTo(x); } }),
+    devLink: () => { const u = location.origin + location.pathname + '#link=' + Cloud.code(); open('اربط جهاز تاني', `<p>افتح الرابط ده على الجهاز التاني مرة واحدة، وهيتربط لوحده.</p><p class="note">الرابط فيه مفتاح بياناتك. ابعته لنفسك بس، وامسح الرسالة بعدها.</p><textarea id="cp" readonly style="margin-top:12px;direction:ltr">${esc(u)}</textarea><div class="act"><button class="pri" data-a="copy">انسخ الرابط</button></div>`); },
+    syncNow: async () => { await Cloud.sync(); render(); toast(sync === 'saved' ? 'كله متزامن' : 'المزامنة ما كملتش. اتأكد من الإنترنت.'); },
+    unlink: async () => { const p = Cloud.pending(); if (!await ask('تفصل الشيت؟', (p ? 'فيه تعديلات لسه ما وصلتش للشيت. ' : '') + 'بياناتك هتفضل في الشيت، وهتفضل نسخة منها على الجهاز ده من غير مزامنة.', 'افصل', true)) return; localStorage.setItem(KEY, JSON.stringify(db)); await Cloud.unlink(); location.reload(); },
+    copy: async () => { try { await navigator.clipboard.writeText($('#cp').value); toast('اتنسخ'); } catch { $('#cp').select(); toast('النص متحدد. انسخه من القايمة.'); } },
+    restore: () => $('#file').click(),
+    lockF: () => {
+      if (!(window.crypto && crypto.subtle)) return toast('القفل محتاج تفتح التطبيق من HTTPS أو من الملف نفسه.');
+      form({ title: 'قفل التطبيق', ok: 'فعّل القفل', top: '<p class="mute" style="margin-bottom:12px">لو نسيته، الحل الوحيد تمسح بيانات التطبيق وترجّع نسخة احتياطية.</p>', fields: [{ k: 'a', label: 'رقم سري (4 لـ 8 أرقام)', t: 'password', mode: 'numeric', req: 1, len: 8 }, { k: 'b', label: 'اكتبه تاني', t: 'password', mode: 'numeric', req: 1, len: 8 }], save: async v => { const a = C.digits(v.a); if (!/^\d{4,8}$/.test(a)) C.fail('الرقم السري لازم يكون من 4 لـ 8 أرقام.'); if (a !== C.digits(v.b)) C.fail('الرقمين مش زي بعض.'); const salt = C.uid() + C.uid(), h = await pin(a, salt); setLk({ salt, h }); render(); return 'القفل اشتغل'; } });
+    },
+    lockOff: async () => { if (await ask('تلغي القفل؟', 'أي حد يفتح جهازك هيقدر يشوف بياناتك.', 'ألغِ القفل', true)) { setLk(null); render(); } },
+    notif: async () => { await Notification.requestPermission(); render(); remind(); },
+    wipe: () => form({ title: 'مسح كل البيانات', ok: 'امسح نهائياً', top: '<p class="bad" style="margin-bottom:12px">مفيش رجوع بعدها غير بنسخة احتياطية.</p>', fields: [{ k: 'w', label: 'اكتب كلمة: امسح', req: 1, full: 1 }], save: async v => { if (v.w !== 'امسح') C.fail('اكتب «امسح» للتأكيد.'); if (Cloud) { const b = C.blank(); await Cloud.replace(b); db = b; setTheme(); go('home'); return 'البيانات اتمسحت'; } try { [KEY, OLD, KEY + '_broken'].forEach(k => localStorage.removeItem(k)); } catch { } db = C.blank(); setTheme(); go('home'); return 'البيانات اتمسحت'; } })
+  };
+  const chk4 = v => { if (v && !/^\d{4}$/.test(C.digits(v))) C.fail('اكتب آخر 4 أرقام بس.'); };
+  const menu = (t, l) => open(t, `<ul class="list">${l.map(([a, n, d]) => `<li class="tap"><button class="tapb" data-a="${a}" ${d ? 'data-' + d : ''}><div class="t"><b>${n}</b></div></button></li>`).join('')}</ul>`);
+
+  /* مراجعة اللي اتقال قبل ما يتسجل */
+  function quick(text) {
+    const l = C.parseQuick(text, db); if (!l.length) return toast('مش لاقي مبلغ في الجملة. جرّب: صرفت 50 مواصلات');
+    const sel = (n, i, o, v) => `<select name="${n}${i}" aria-label="${n === 'c' ? 'النوع' : 'الحساب'}">${o.map(([a, b]) => `<option value="${esc(a)}" ${a === v ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`, none = [['', 'اختار الحساب']];
+    open(l.length > 1 ? `هنسجل ${plural(l.length, 'حركة', 'حركتين', 'حركات', 'حركة')}` : 'هنسجل كده', `<form id="qf">${l.map((r, i) => `<div class="q"><p style="margin-bottom:8px"><b>${{ expense: 'مصروف', income: 'دخل', transfer: 'تحويل' }[r.type]}</b>${r.date !== T() ? '، ' + D(r.date) : ''}</p><div class="f"><input name="a${i}" inputmode="decimal" aria-label="المبلغ" value="${plain(r.amount)}"><input name="d${i}" aria-label="الوصف" value="${esc(r.desc)}" placeholder="الوصف" maxlength="120">${r.type === 'transfer' ? '' : sel('c', i, catOpts(r.type), r.cat)}${sel('s', i, none.concat(accOpts(true)), r.cardId ? 'card:' + r.cardId : r.accountId)}${r.type === 'transfer' ? sel('t', i, none.concat(accOpts()), r.toAccountId) : ''}</div></div>`).join('')}<p class="err" id="err" role="alert" hidden></p><div class="act"><button class="pri">سجّل</button><button type="button" data-a="close">إلغاء</button></div></form>`);
+    $('#qf').onsubmit = async e => {
+      e.preventDefault(); const f = e.target.elements;
+      try {
+        const ds = l.map((r, i) => { if (!f['s' + i].value) C.fail('اختار الحساب.'); return { type: r.type, amount: C.toMinor(f['a' + i].value), date: r.date, ...src(f['s' + i].value), toAccountId: r.type === 'transfer' ? f['t' + i].value : null, cat: r.type === 'transfer' ? null : f['c' + i].value, desc: f['d' + i].value.trim(), source: 'quick' }; });
+        const st = C.clone(db), b0 = C.balances(st); ds.forEach(x => C.post(st, x)); const b1 = C.balances(st), w = st.accounts.filter(a => a.type !== 'credit' && b1[a.id] < 0 && b1[a.id] < b0[a.id]);
+        if (w.length && !await ask('الرصيد هيبقى سالب', w.map(a => `${esc(a.name)}: ${M(b1[a.id], 'bad')}`).join('<br>'), 'سجّل برضه')) return;
+        commit(s => ds.forEach(x => C.post(s, x))); closeSheet(); const q = $('#q'); if (q) q.value = ''; toast(ds.length > 1 ? 'اتسجلوا' : 'اتسجلت');
+      } catch (x) { const p = $('#err'); p.textContent = x.user ? x.message : 'حصلت مشكلة ومتسجلش حاجة.'; p.hidden = false; }
+    };
+  }
+  window.onVoice = t => { if (locked) return; if (page !== 'home') go('home'); const q = $('#q'); if (q) q.value = t; quick(t); };
+
+  function saveFile(name, type, text) {
+    if (Native && Native.saveFile) return Native.saveFile(name, type, text);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  async function restoreFile(f) {
+    try {
+      if (f.size > 2e7) C.fail('الملف أكبر من المتوقع.');
+      let o; try { o = JSON.parse(await f.text()); } catch { C.fail('الملف ده مش نسخة احتياطية من التطبيق.'); }
+      const st = C.unpack(o);
+      if (db && !await ask('تسترجع النسخة؟', `فيها ${st.txs.filter(C.live).length} حركة و${st.accounts.length} حساب. هتحل محل كل البيانات الموجودة دلوقتي.`, 'استرجعها', true)) return;
+      C.audit(st, 'restore', 'backup', ''); if (Cloud) await Cloud.replace(st); else localStorage.setItem(KEY, JSON.stringify(st)); db = st; setTheme(); go('home'); toast('النسخة رجعت');
+    } catch (x) { toast(x.user ? x.message : 'مقدرناش نسترجع الملف، وبياناتك زي ما هي.'); }
+  }
+
+  async function linkTo(x) {
+    let r; try { r = await Sheet.probe(x); } catch (e) { C.fail(Sheet.say(e)); }
+    const mine = db.txs.length || db.accounts.some(a => a.opening) || db.gams.length + db.plans.length + db.debts.length + db.bills.length + db.incomes.length;
+    if (r.has) {
+      if (!r.state || !C.check(r.state)) C.fail('فيه مشكلة في بيانات الشيت. رجّعه لنسخة أقدم من File > Version history.');
+      if (mine && !await ask('الشيت فيه بيانات', `فيه ${r.state.txs.filter(C.live).length} حركة. هنستخدمها بدل اللي على الجهاز ده. لو محتاج بيانات الجهاز، ارجع وخد نسخة احتياطية الأول.`, 'استخدم بيانات الشيت')) return false;
+    }
+    try { await Sheet.link(x, r.has ? null : db); } catch (e) { C.fail(Sheet.say(e)); }
+    location.reload(); return false;
+  }
+
+  /* القفل */
+  async function pin(p, salt) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(p), 'PBKDF2', false, ['deriveBits']); const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 200000 }, k, 256); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+  const lk = () => { try { return JSON.parse(localStorage.getItem(LOCK)); } catch { return null; } }, setLk = v => v ? localStorage.setItem(LOCK, JSON.stringify(v)) : localStorage.removeItem(LOCK);
+  let tries = 0;
+  function lockNow() {
+    if (!lk() || locked) return; locked = true; closeSheet(); if ($('#ask').open) $('#ask').close('n'); $('#view').innerHTML = $('#nav').innerHTML = '';
+    const L = $('#lock'); L.hidden = false; L.innerHTML = `<form><h1>أموالي مقفول</h1><input type="password" inputmode="numeric" maxlength="8" aria-label="الرقم السري" autocomplete="off"><p id="le" role="alert"></p><button class="pri" style="background:var(--free);color:#241634">افتح</button></form>`; $('input', L).focus();
+    $('form', L).onsubmit = async e => {
+      e.preventDefault(); const i = $('input', L), b = $('button', L); b.disabled = true;
+      const good = await pin(C.digits(i.value), lk().salt) === lk().h;
+      if (good) { tries = 0; locked = false; L.hidden = true; L.innerHTML = ''; if (db) render(); pull(); return; }
+      tries++; i.value = ''; $('#le').textContent = 'الرقم غلط.' + (tries >= 5 ? ' استنى شوية وجرّب تاني.' : ''); setTimeout(() => { b.disabled = false; i.focus(); }, tries >= 5 ? 15000 : 400);
+    };
+  }
+  let hid = 0;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hid = Date.now(); else { if (Date.now() - hid > 60000) lockNow(); pull(); if (db && !locked && !sheet.open) render(); } });
+
+  /* رسائل الأندرويد: بنسحبها من قايمة محفوظة، ونمسحها بعد ما تتحفظ عندنا */
+  function addRaw(l, via) {
+    let blocked = 0, added = 0, dup = 0;
+    commit(s => l.forEach(x => { const m = C.addMessage(s, x, via); if (m.blocked) blocked++; else if (m.status === 'dup') dup++; else if (m.id) added++; }));
+    return { blocked, added, dup };
+  }
+  function pull() {
+    if (!Native || !Native.pending || locked) return;
+    try { const l = JSON.parse(Native.pending()); if (!l.length) return; const r = addRaw(l, 'android'); Native.ack(l.length); if (r.added) toast(`وصلت ${plural(r.added, 'رسالة', 'رسالتين', 'رسائل', 'رسالة')} محتاجة مراجعة`); } catch (e) { console.error(e); }
+  }
+  window.onNativeMessage = pull;
+
+  /** زرار الرجوع في الأندرويد: يقفل النافذة، وبعدها يرجع للرئيسية */
+  window.onBack = () => { if (locked) return false; if ($('#ask').open) { $('#ask').close('n'); return true; } if (sheet.open) { closeSheet(); return true; } if (page !== 'home') { go('home'); return true; } return false; };
+
+  function remind() {
+    if (!('Notification' in window) || Notification.permission !== 'granted' || locked) return;
+    const t0 = T(), l = C.commitments(db, C.addDays(t0, 1), t0).filter(x => x.due >= t0); try { if (!l.length || localStorage.getItem('amwaly_reminded') === t0) return; new Notification('مواعيد النهارده وبكرة', { body: l.map(x => `${x.title}: ${num(x.amount)} ج.م`).join('\n'), icon: 'icons/icon-192.png' }); localStorage.setItem('amwaly_reminded', t0); } catch { }
+  }
+  const dark = matchMedia('(prefers-color-scheme:dark)');
+  function setTheme() { const t = db ? db.settings.theme : 'auto', h = document.documentElement.dataset.theme; document.documentElement.dataset.t = t === 'auto' && (h === 'dark' || h === 'light') ? h : t === 'auto' ? (dark.matches ? 'dark' : 'light') : t; }
+  dark.addEventListener('change', setTheme);
+  new MutationObserver(setTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  /* الأحداث */
+  document.addEventListener('click', async e => {
+    if (e.target === sheet) return closeSheet();
+    const b = e.target.closest('[data-a]'); if (!b || locked || (!db && !['restore', 'begin', 'again', 'relink'].includes(b.dataset.a))) return;
+    try { await ACT[b.dataset.a](b.dataset); } catch (x) { if (!x.user) console.error(x); toast(x.user ? x.message : 'حصلت مشكلة. جرّب تاني.'); }
+  });
+  document.addEventListener('submit', e => {
+    if (e.target.id === 'quick') { e.preventDefault(); const v = e.target.q.value.trim(); v ? quick(v) : ACT.txF({}); }
+    if (e.target.id === 'paste') {
+      e.preventDefault(); const v = e.target.raw.value.trim(); if (!v) return toast('الصق نص الرسالة الأول.');
+      try { const r = addRaw([v], 'paste'); $('#raw').value = ''; toast(r.blocked ? 'الرسالة فيها كود تأكيد أو رقم سري، فما اتخزنتش.' : r.dup ? 'الرسالة دي موجودة قبل كده.' : 'اتقرت. راجعها تحت.'); } catch (x) { toast(x.user ? x.message : 'مقدرناش نقرأ الرسالة.'); }
+    }
+  });
+  document.addEventListener('input', e => { if (e.target.id === 'fq') { F.q = e.target.value; lim = 200; drawTx(); } });
+  document.addEventListener('change', e => {
+    const i = e.target.id, v = e.target.value;
+    if (i === 'fm') { F.m = v; drawTx(); } if (i === 'fa') { F.a = v; drawTx(); } if (i === 'ft') { F.t = v; drawTx(); }
+    if (i === 'rf' || i === 'rt') { R[i === 'rf' ? 'from' : 'to'] = v; render(); }
+    if (i === 'sw') commit(s => { s.settings.window = v; }); if (i === 'sd' && Number(v) >= 1 && Number(v) <= 365) commit(s => { s.settings.windowDays = Math.round(Number(v)); });
+    if (i === 'th') { commit(s => { s.settings.theme = v; }); setTheme(); }
+    if (i === 'file' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; restoreFile(f); }
+  });
+
+  function gate(t, b) { if (locked) return; $('#nav').innerHTML = ''; $('#view').innerHTML = `<section class="hero" style="margin-top:0"><h1>أموالي</h1><p class="sub" style="margin-top:8px">${esc(t)}</p></section>${b || ''}`; }
+  const back2 = `<div class="act"><button class="pri" data-a="again">جرّب تاني</button><button data-a="relink">غيّر الربط</button></div>`;
+  ACT.again = () => location.reload();
+  ACT.relink = async () => { if (await ask('تغيّر الربط؟', 'هنفصل الجهاز ده عن الشيت، وبعدها تربطه من الإعدادات. البيانات اللي في الشيت مش هتتأثر.', 'افصل')) { await Sheet.unlink(); location.reload(); } };
+  ACT.begin = async () => { const b = C.blank(); await Cloud.replace(b); };
+  // رابط "اربط جهاز تاني": نشيل المفتاح من شريط العنوان فوراً
+  const lm = /^#link=([\w-]+)$/.exec(location.hash); if (lm) history.replaceState(null, '', location.pathname + location.search);
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => { });
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+  if (Cloud) {
+    setTheme(); if (lk()) lockNow(); else gate('بنجيب بياناتك من الشيت...');
+    Cloud.start({
+      onState(st) {
+        if (!st) { if (!db) gate('الشيت مربوط بس لسه فاضي.', '<div class="act"><button class="pri" data-a="begin">ابدأ</button><button data-a="restore">عندي نسخة احتياطية</button><input type="file" id="file" accept=".json,application/json" hidden></div>' + back2); return; }
+        const first = !db; if (!first && JSON.stringify(st) === JSON.stringify(db)) return;
+        db = st; setTheme(); render(); if (first) remind();
+      },
+      onStatus(x) { sync = x; showSync(); },
+      onFail(m) { if (!db) gate(m, back2); else toast(m); }
+    });
+    if (lm) toast('الجهاز ده مربوط بالفعل.');
+    return;
+  }
+  load(); setTheme();
+  if (db.settings.lock) { setLk(db.settings.lock); commit(s => { s.settings.lock = null; }); }
+  if (lk()) lockNow(); else { render(); pull(); remind(); }
+  if (lm && window.Sheet && !Native) { const x = Sheet.decode(lm[1]); (async () => { if (!x) return toast('رابط الربط ناقص. انسخه تاني من الجهاز الأول.'); if (await ask('تربط الجهاز ده؟', 'هنربطه بالـGoogle Sheet اللي في الرابط، وبياناتك هتتحفظ فيه. وافق بس لو الرابط ده إنت اللي عملته.', 'اربط')) try { await linkTo(x); } catch (e) { toast(e.user ? e.message : 'الربط ما نجحش.'); } })(); }
+})();

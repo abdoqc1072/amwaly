@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>إدارة أموالي</title>
+<meta name="theme-color" content="#47296b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="sync" role="status" hidden></div>
+<nav id="nav" aria-label="أقسام التطبيق"></nav>
+<main id="view" tabindex="-1"></main>
+<dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
+<dialog id="ask"></dialog>
+<div id="lock" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>التطبيق محتاج JavaScript عشان يشتغل.</noscript>
+<script src="core.js"></script>
+<script src="sheet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
