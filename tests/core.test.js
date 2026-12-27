@@ -115,3 +115,18 @@ test('نقل بيانات النسخة القديمة', () => {
   A.equal(s.gams[0].first, '2026-11-30'); A.equal(C.debtLeft(s, s.debts[0]), 3000); A.equal(s.incomes.length, 1);
 });
 test('تواريخ', () => { A.equal(C.addMonths('2026-01-31', 1), '2026-02-28'); A.equal(C.addMonths('2026-12-15', 1), '2027-01-15'); A.equal(C.nextDay(31, '2026-02-10'), '2026-02-28'); A.equal(C.nextDay(5, '2026-12-27'), '2027-01-05'); });
+
+const REAL = ['يرجى العلم انه تم تنفيذ تحويل لحظي بمبلغ 19333.00 جم إلى حسابك المنتهي بـ ********7735 من فلان علان ح برقم مرجعي 8b8450da بتاريخ 2026-12-07 00:06 للمزيد، برجاء الاتصال بـ 19666', 'تم خصم مبلغ EGP 250.00 من بطاقة الخصم المباشر المنتهية بـ **6939 عند VODAFONE EGYPT في 07/12/26 20:59 ، الرصيد المتاح EGP 22662.24', 'يرجى العلم انه تم تنفيذ تحويل لحظي بمبلغ 1000.00 جم من حسابك المنتهي بـ ********7735 برقم مرجعي 408e7240 بتاريخ 2026-12-07 22:52 للمزيد، برجاء الاتصال بـ 19666', 'تم سحب مبلغ EGP 4000.00 من بطاقة الخصم المباشر المنتهية بـ **6939 من AAIB في 07/12/26 23:15 ، الرصيد المتاح EGP 17656.24'];
+test('رسايل CIB الحقيقية: آخر 4 أرقام بتميّز الكارت من الحساب', () => {
+  const s = S(), l = REAL.map(x => C.addMessage(s, x, 'paste', T)); A.deepEqual(l.map(m => [m.amount / 100, m.kind, m.date, m.last4, m.plastic]), [[19333, 'incoming', '2026-12-07', '7735', false], [250, 'purchase', '2026-12-07', '6939', true], [1000, 'sent', '2026-12-07', '7735', false], [4000, 'withdraw', '2026-12-07', '6939', true]]); A.ok(l.every(m => m.flags.includes('tail')));
+  const k = C.learn(s, l[1], 'cib'); A.equal(s.cards.length, 1); A.equal(C.learn(s, l[2], 'cib'), null); A.equal(s.accounts[1].last4, '7735'); A.equal(C.learn(s, l[3], 'cib'), null); A.equal(s.cards.length, 1);
+  const p = REAL.map(x => C.parseMessage(x, s, T)); A.deepEqual(p.map(m => [m.accountId, m.cardId]), [['cib', ''], ['cib', k], ['cib', ''], ['cib', k]]); A.ok(p.every(m => m.status === 'pending'));
+  s.cards.push({ id: 'c2', name: 'كارت تاني', last4: '1234', accountId: 'cib' }); A.equal(C.parseMessage(REAL[1].replace('6939', '1234'), s, T).cardId, 'c2'); A.equal(C.parseMessage(REAL[1].replace('**6939', '69390'), s, T).cardId, k);
+  C.approve(s, l[1].id, { type: 'expense', amount: 25000, date: T, accountId: 'cib', cardId: k }); A.equal(l[1].text, ''); A.deepEqual(C.report(s).byCard, { [k]: 25000 }); C.reject(s, l[0].id); A.ok(!JSON.stringify(s).includes('فلان')); A.equal(C.addMessage(s, REAL[1], 'paste', T).status, 'dup');
+});
+test('الأرقام الطويلة ما بتتخزنش كاملة', () => { const m = C.parseMessage('VF-Cash: تم استلام مبلغ 150 جنيه من رقم 01012345678. رقم العملية: 001122334455', S(), T); A.ok(!m.text.includes('01012345678') && m.text.includes('****5678') && m.text.includes('001122334455')); });
+test('نفس العملية من صورة ومن رسالة ما بتتسجلش مرتين، والرقم اللي مش واضح بيتسأل عنه', () => {
+  const s = S(); C.addMessage(s, REAL[2], 'paste', T); const d = C.addMessage(s, REAL[2].replace('408e7240', '40867240'), 'shot', T); A.equal(d.status, 'dup'); A.equal(d.text, '');
+  A.notEqual(C.addMessage(s, REAL[2].replace('22:52', '22:53').replace('408e7240', '508e7240'), 'shot', T).status, 'dup'); A.notEqual(C.addMessage(s, REAL[1], 'paste', T).status, 'dup'); A.notEqual(C.addMessage(s, REAL[1].replace('**6939', '**1111'), 'shot', T).status, 'dup');
+  const m = C.parseMessage(REAL[0].replace('********7735', ''), s, T); A.ok(m.flags.includes('notail') && m.status === 'fix');
+});

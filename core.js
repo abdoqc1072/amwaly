@@ -261,20 +261,20 @@
   /* ---------- التقارير ---------- */
   function report(st, f) {
     f = f || {};
-    const r = { income: 0, expense: 0, settleIn: 0, settleOut: 0, moved: 0, byCat: {}, byIncomeCat: {}, byAccount: {} };
+    const r = { income: 0, expense: 0, settleIn: 0, settleOut: 0, moved: 0, byCat: {}, byIncomeCat: {}, byAccount: {}, byCard: {} };
     const addE = (cat, acc, v) => { r.expense += v; r.byCat[cat] = (r.byCat[cat] || 0) + v; r.byAccount[acc] = (r.byAccount[acc] || 0) + v; };
     st.txs.forEach(t => {
       if (f.from && t.date < f.from || f.to && t.date > f.to) return;
       if (f.accountId && t.accountId !== f.accountId && t.toAccountId !== f.accountId) return;
       const s = t.reversalOf ? -1 : 1;
       if (t.type === 'income') { r.income += s * t.amount; r.byIncomeCat[t.cat] = (r.byIncomeCat[t.cat] || 0) + s * t.amount; }
-      if (t.type === 'expense') addE(t.cat, t.accountId, s * t.amount);
+      if (t.type === 'expense') { addE(t.cat, t.accountId, s * t.amount); if (t.cardId) r.byCard[t.cardId] = (r.byCard[t.cardId] || 0) + s * t.amount; }
       if (t.type === 'in') r.settleIn += s * t.amount;
       if (t.type === 'out') r.settleOut += s * t.amount;
       if (t.type === 'transfer') r.moved += s * t.amount;
       if (t.fee) addE('fees', t.accountId, s * t.fee);
     });
-    [r.byCat, r.byAccount, r.byIncomeCat].forEach(o => Object.keys(o).forEach(k => { if (!o[k]) delete o[k]; }));
+    [r.byCat, r.byAccount, r.byIncomeCat, r.byCard].forEach(o => Object.keys(o).forEach(k => { if (!o[k]) delete o[k]; }));
     r.net = r.income - r.expense;
     return r;
   }
@@ -316,7 +316,7 @@
     if (!n) return { empty: true };
     const head = n.split(':')[0].slice(0, 30);
     const VF = /vf-?\s?cash|vodafone cash|فودافون كاش/;
-    let source = /\bcib\b/.test(head) ? 'cib' : VF.test(head) ? 'vf' : /\bcib\b|التجاري الدولي/.test(n) ? 'cib' : VF.test(n) ? 'vf' : 'other';
+    let source = /\bcib\b/.test(head) || /\b19666\b/.test(n) ? 'cib' : VF.test(head) ? 'vf' : /\bcib\b|التجاري الدولي/.test(n) ? 'cib' : VF.test(n) ? 'vf' : 'other';
     const toks = moneyTokens(n), am = toks.filter(x => x.role === 'amount');
     const amount = am.length ? am[0].v : 0;
     if (!am.length) flags.push('amount'); else if (new Set(am.map(x => x.v)).size > 1) flags.push('amounts');
@@ -334,10 +334,14 @@
     const time = (n.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/) || [])[0] || '';
     const last4 = (n.match(/(?:\*+|x{2,}|ينتهي ب|المنتهيه ب|ending(?: with| in)?|رقم)\s*[*x#]*\s*(\d{4})(?!\d)/) || [])[1] || '';
     const merchant = ((s.match(/(?:عند|لدى|\bat|من)\s+([A-Z][A-Za-z0-9 &.'-]{2,30}?)(?=\s+(?:بتاريخ|يوم|في|on|رقم|الرصيد|رصيدك|EGP)|[،,.]|$)/) || [])[1] || '').trim();
-    let accountId = '', cardId = '';
+    let accountId = '', cardId = '', tail = last4;
+    const plastic = /بطاق|card/.test(n);
     if (st) {
       const act = st.accounts.filter(a => !a.archived);
-      const byCard = last4 && st.cards.find(x => x.last4 === last4), byAcc = last4 && act.find(a => a.last4 === last4);
+      // قراية الصور ساعات بتلزق رقم زيادة، فبندور على آخر 4 أرقام اللي نعرفهم في نفس المكان
+      const spot = (n.match(/(?:المنتهيه?|ending)\s*(?:ب|with|in)?\s*(.{0,24})/) || [])[1] || '', known = st.cards.concat(act).map(x => x.last4).filter(Boolean);
+      if (!known.includes(tail)) { const k = known.find(x => spot.replace(/[^\d]/g, ' ').split(' ').some(d => d.length > 4 && d.length < 7 && d.includes(x))); if (k) tail = k; }
+      const byCard = tail && st.cards.find(x => x.last4 === tail && act.some(a => a.id === x.accountId)), byAcc = tail && act.find(a => a.last4 === tail);
       if (byAcc) accountId = byAcc.id;
       else if (byCard) { cardId = byCard.id; accountId = byCard.accountId; }
       else {
@@ -348,10 +352,15 @@
       }
     }
     if (!accountId) flags.push('account');
-    const need = flags.some(f => f !== 'date');
+    // أول مرة نشوف الأرقام دي: نسأل بدل ما نخمّن
+    const fresh = !!tail && !!st && !st.cards.some(x => x.last4 === tail) && !st.accounts.some(a => a.last4 === tail); if (fresh) flags.push('tail');
+    if (!tail && /منتهي|\bending\b/.test(n)) flags.push('notail');
+    // أي رقم طويل غير رقم العملية (حساب، موبايل) بنسيب منه آخر 4 بس
+    const text = s.replace(/\d{9,}/g, d => d === ref ? d : '****' + d.slice(-4));
+    const need = flags.some(f => !['date', 'tail'].includes(f));
     return {
-      source, text: s, amount, fee, kind, ref, date, time, last4, merchant, accountId, cardId, flags,
-      fp: [source, amount, kind, date, time, n.replace(/[^\p{L}\p{N}]/gu, '')].join('|'), status: need ? 'fix' : 'pending'
+      source, text, amount, fee, kind, ref, date, time, last4: tail, plastic, merchant, accountId, cardId, flags,
+      fp: hash([source, amount, kind, date, time, n.replace(/[^\p{L}\p{N}]/gu, '')].join('|')), status: need ? 'fix' : 'pending'
     };
   }
   function addMessage(st, raw, via, t0) {
@@ -359,8 +368,10 @@
     if (m.blocked || m.empty) return m;
     const dup = m.ref ? st.messages.find(x => x.ref === m.ref && x.source === m.source && x.status !== 'rejected')
       : st.messages.find(x => x.fp === m.fp);
+    // الصورة ممكن تغلط في حرف من رقم العملية، فبنقارن كمان بالمبلغ والدقيقة ونفس الكارت
+    const twin = !dup && m.amount && m.time && st.messages.find(x => x.status !== 'rejected' && (via === 'shot' || x.via === 'shot') && x.amount === m.amount && x.kind === m.kind && x.date === m.date && x.time === m.time && (!x.last4 || !m.last4 || x.last4 === m.last4));
     const o = { ...m, id: uid(), via: via || 'paste', at: new Date().toISOString(), txId: null };
-    if (dup) { o.status = 'dup'; o.dupOf = dup.id; }
+    if (dup || twin) { o.status = 'dup'; o.dupOf = (dup || twin).id; o.text = ''; }
     st.messages.push(o);
     return o;
   }
@@ -369,14 +380,14 @@
     if (!m) fail('الرسالة مش موجودة.');
     if (m.status === 'approved') fail('الرسالة دي معتمدة قبل كده.');
     const t = post(st, { ...d, source: m.source, ref: m.ref, msgId: m.id });
-    m.status = 'approved'; m.txId = t.id; m.decidedAt = t.createdAt;
+    m.status = 'approved'; m.txId = t.id; m.decidedAt = t.createdAt; m.text = ''; // خلصنا منه: المبلغ والتاريخ وآخر 4 أرقام كفاية
     audit(st, 'approve', 'message', m.id, null, { txId: t.id });
     return t;
   }
   function reject(st, id) {
     const m = st.messages.find(x => x.id === id);
     if (!m || m.status === 'approved') fail('الرسالة دي معتمدة. ألغِ الحركة نفسها من صفحة الحركات.');
-    m.status = 'rejected'; m.decidedAt = new Date().toISOString();
+    m.status = 'rejected'; m.text = ''; m.decidedAt = new Date().toISOString();
     audit(st, 'reject', 'message', m.id);
   }
 
@@ -521,6 +532,14 @@
     return st;
   }
 
+  /** ما نسيبش نص أي رسالة اتراجعت، ولا نص جوه بصمة التكرار (نسخ قديمة) */
+  function scrub(st) { st.messages.forEach(m => { if (m.text && ['approved', 'rejected', 'dup'].includes(m.status)) m.text = ''; if (m.fp && m.fp.includes('|')) m.fp = hash(m.fp); }); return st; }
+  /** يربط آخر 4 أرقام بحساب: بطاقة جديدة، أو رقم الحساب نفسه */
+  function learn(st, m, accountId) {
+    const a = st.accounts.find(x => x.id === accountId); if (!a || !/^\d{4}$/.test(m.last4 || '') || st.cards.some(x => x.last4 === m.last4) || st.accounts.some(x => x.last4 === m.last4)) return null;
+    if ((!m.plastic || ['credit', 'prepaid'].includes(a.type)) && !a.last4) { a.last4 = m.last4; audit(st, 'save', 'accounts', a.id, null, { name: a.name + ' •• ' + m.last4 }); return null; }
+    const c = { id: uid(), name: (m.plastic ? 'كارت ' : 'حساب ') + (a.bank || a.name), last4: m.last4, accountId }; st.cards.push(c); audit(st, 'save', 'cards', c.id, null, { name: c.name + ' •• ' + m.last4 }); return c.id;
+  }
   /** إصلاح الروابط بعد ما البيانات تيجي من أكتر من جهاز:
       علامة "ملغية" وحالة الرسالة بيتحسبوا من القيود نفسها، مش من نسخة ممكن تكون قديمة */
   function heal(st) {
@@ -531,6 +550,7 @@
     st.txs = st.txs.filter(t => { if (!t.reversalOf) return true; if (seen.has(t.reversalOf) || !by.has(t.reversalOf)) return false; seen.add(t.reversalOf); by.get(t.reversalOf).reversedBy = t.id; return true; });
     const m = new Map(); st.txs.forEach(t => { if (live(t) && t.msgId) m.set(t.msgId, t.id); });
     st.messages.forEach(x => { if (m.has(x.id)) { x.status = 'approved'; x.txId = m.get(x.id); } else if (x.status === 'approved') { x.status = 'pending'; x.txId = null; } });
+    scrub(st);
     st.messages.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     st.audit.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
     return st;
@@ -564,6 +584,6 @@
     uid, clone, iso, today, digits, toMinor, validDate, addMonths, addDays, diffDays, nextDay, norm,
     blank, post, reverse, amend, similar, live, effects, balances, audit, fail,
     dueOf, schedule, done, debtPaid, debtLeft, gamTotal, gamReceive, commitments, cardDues, expected, windowEnd, available, report,
-    sanitize, parseMessage, addMessage, approve, reject, parseQuick, phone, mail, secret, inviteCode, inviteRead, migrate, heal, pack, unpack, check
+    sanitize, parseMessage, addMessage, approve, reject, parseQuick, phone, mail, secret, inviteCode, inviteRead, migrate, heal, scrub, learn, pack, unpack, check
   };
 });
