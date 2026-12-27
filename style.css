@@ -98,3 +98,5 @@ a{color:var(--act)}a.btn{display:inline-flex;align-items:center;justify-content:
 .act .pri{flex:1 0 auto}
 details summary{cursor:pointer;color:var(--act);min-height:44px;display:flex;align-items:center}
 #srf textarea{field-sizing:content;min-height:84px}
+
+.acc.credit .meter.use{background:rgba(255,255,255,.22);height:8px;margin:6px 0 4px}.acc.credit .meter.use i{background:var(--free)}

@@ -93,11 +93,15 @@
     return b;
   }
   const linkKey = l => l.kind + ':' + l.id + ':' + (l.n ?? 0);
+  const FIX = ['adjust', 'yopen'];
   const ONCE = ['gam', 'gamin', 'plan', 'bill', 'income', 'down'];
   function audit(st, action, entity, id, before, after, reason) {
     st.audit.push({ id: uid(), at: new Date().toISOString(), action, entity, ref: id, before: before ?? null, after: after ?? null, reason: reason || '' });
     if (st.audit.length > 3000) st.audit.splice(0, st.audit.length - 3000);
   }
+  /** آخر يوم في السنين اللي اتقفلت، أو '' */
+  const closedTo = st => { const y = Math.max(0, ...(st.settings.years || []).map(x => x.y)); return y ? y + '-12-31' : ''; };
+  const guard = (st, date) => { const c = closedTo(st); if (c && date <= c) fail(`سنة ${date.slice(0, 4)} مقفولة. لو محتاج تعدّل فيها، افتحها من الإعدادات الأول.`); };
   function fail(m) { const e = new Error(m); e.user = true; throw e; }
 
   function post(st, d) {
@@ -106,6 +110,7 @@
     const fee = d.fee || 0;
     if (!Number.isInteger(fee) || fee < 0) fail('قيمة الرسوم مش صحيحة.');
     if (!validDate(d.date)) fail('التاريخ مش صحيح.');
+    guard(st, d.date);
     const has = id => st.accounts.some(a => a.id === id && !a.archived);
     if (!has(d.accountId)) fail('اختار الحساب.');
     if (d.type === 'transfer') {
@@ -134,7 +139,8 @@
   function reverse(st, id, reason) {
     const t = st.txs.find(x => x.id === id);
     if (!t || !live(t)) fail('الحركة دي ملغية بالفعل.');
-    const r = { ...clone(t), id: uid(), reversalOf: t.id, link: null, msgId: null, createdAt: new Date().toISOString() };
+    guard(st, t.date);
+    const r = { ...clone(t), id: uid(), reversalOf: t.id, link: null, msgId: null, ...(t.link && FIX.includes(t.link.kind) ? { fixed: true } : {}), createdAt: new Date().toISOString() };
     delete r.reversedBy;
     t.reversedBy = r.id; t.updatedAt = r.createdAt;
     st.txs.push(r);
@@ -261,7 +267,7 @@
   /* ---------- التقارير ---------- */
   function report(st, f) {
     f = f || {};
-    const r = { income: 0, expense: 0, settleIn: 0, settleOut: 0, moved: 0, byCat: {}, byIncomeCat: {}, byAccount: {}, byCard: {} };
+    const r = { income: 0, expense: 0, settleIn: 0, settleOut: 0, fix: 0, moved: 0, byCat: {}, byIncomeCat: {}, byAccount: {}, byCard: {} };
     const addE = (cat, acc, v) => { r.expense += v; r.byCat[cat] = (r.byCat[cat] || 0) + v; r.byAccount[acc] = (r.byAccount[acc] || 0) + v; };
     st.txs.forEach(t => {
       if (f.from && t.date < f.from || f.to && t.date > f.to) return;
@@ -269,14 +275,85 @@
       const s = t.reversalOf ? -1 : 1;
       if (t.type === 'income') { r.income += s * t.amount; r.byIncomeCat[t.cat] = (r.byIncomeCat[t.cat] || 0) + s * t.amount; }
       if (t.type === 'expense') { addE(t.cat, t.accountId, s * t.amount); if (t.cardId) r.byCard[t.cardId] = (r.byCard[t.cardId] || 0) + s * t.amount; }
-      if (t.type === 'in') r.settleIn += s * t.amount;
-      if (t.type === 'out') r.settleOut += s * t.amount;
+      // ضبط الرصيد مش جمعية ولا دين، فبيتحسب لوحده
+      const fix = t.link && FIX.includes(t.link.kind) || t.reversalOf && t.fixed;
+      if (fix) r.fix += s * (t.type === 'in' ? t.amount : -t.amount);
+      else if (t.type === 'in') r.settleIn += s * t.amount;
+      else if (t.type === 'out') r.settleOut += s * t.amount;
       if (t.type === 'transfer') r.moved += s * t.amount;
       if (t.fee) addE('fees', t.accountId, s * t.fee);
     });
     [r.byCat, r.byAccount, r.byIncomeCat, r.byCard].forEach(o => Object.keys(o).forEach(k => { if (!o[k]) delete o[k]; }));
     r.net = r.income - r.expense;
     return r;
+  }
+
+  /* ---------- السنة المالية ---------- */
+  const openedBy = (a, to) => (a.openDate || '') <= to;
+  /** رصيد كل حساب في آخر يوم معين */
+  function balancesAt(st, to) {
+    const b = {}; st.accounts.forEach(a => b[a.id] = openedBy(a, to) ? a.opening || 0 : 0);
+    st.txs.forEach(t => { if (t.date <= to) effects(t).forEach(([id, d]) => { if (id in b) b[id] += d; }); });
+    return b;
+  }
+  /** لكل حساب: أول المدة، دخل، خرج، آخر المدة. الحساب اللي اتفتح جوه المدة رصيده الافتتاحي بيتحسب أول المدة */
+  function movement(st, from, to) {
+    const end = balancesAt(st, to), before = balancesAt(st, addDays(from, -1)), io = {};
+    st.txs.forEach(t => { if (t.date >= from && t.date <= to && live(t)) effects(t).forEach(([id, d]) => { const x = io[id] = io[id] || { i: 0, o: 0 }; if (d > 0) x.i += d; else x.o -= d; }); });
+    return st.accounts.filter(a => openedBy(a, to) || io[a.id]).map(a => ({ a, open: before[a.id] + (openedBy(a, to) && !openedBy(a, addDays(from, -1)) ? a.opening || 0 : 0), in: (io[a.id] || { i: 0 }).i, out: (io[a.id] || { o: 0 }).o, close: end[a.id] }));
+  }
+  /** السنة اللي المفروض تتقفل دلوقتي، أو 0 */
+  function yearDue(st, t0) {
+    const y = Number((t0 || today()).slice(0, 4)) - 1, end = y + '-12-31', c = closedTo(st);
+    if (c && c >= end) return 0;
+    return st.txs.some(t => t.date <= end && t.date > c) || st.accounts.some(a => a.opening && openedBy(a, end) && (a.openDate || '') > c) ? y : 0;
+  }
+  /** يقفل السنة ويبدأ الجديدة بالأرصدة اللي معاك فعلاً. الحركات القديمة بتفضل محفوظة، بس ما بتتعدلش */
+  function closeYear(st, y, now, t0) {
+    t0 = t0 || today();
+    if (yearDue(st, t0) !== y) fail(`سنة ${y} مش جاهزة للقفل.`);
+    const b = balances(st), first = (y + 1) + '-01-01';
+    st.settings.years = (st.settings.years || []).concat({ y, at: t0 });
+    Object.entries(now).forEach(([id, v]) => {
+      const a = st.accounts.find(x => x.id === id && !x.archived); if (!a) return; if (!Number.isInteger(v)) fail('اكتب الرصيد كرقم.');
+      const d = v - b[id]; if (d) post(st, { type: d > 0 ? 'in' : 'out', amount: Math.abs(d), date: first, accountId: id, desc: 'تعديل رصيد أول ' + (y + 1), link: { kind: 'yopen', id, n: y + 1 } });
+    });
+    audit(st, 'close', 'year', String(y), null, { name: 'سنة ' + y });
+  }
+  function reopenYear(st, y) {
+    const l = st.settings.years || []; if (!l.length || l[l.length - 1].y !== y) fail('افتح آخر سنة مقفولة الأول.');
+    st.settings.years = l.slice(0, -1);
+    st.txs.filter(t => live(t) && t.link && t.link.kind === 'yopen' && t.link.n === y + 1).forEach(t => reverse(st, t.id, 'فتح سنة ' + y));
+    audit(st, 'save', 'year', String(y), null, { name: 'سنة ' + y }, 'فتح من تاني');
+  }
+
+  /* ---------- الإشعارات ---------- */
+  const NOTIFY = { daily: '21:00', at: '10:00', before: 1 };
+  const notify = st => ({ ...NOTIFY, ...(st.settings.notify || {}) });
+  const cash = v => (v / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ج.م';
+  /** كل الإشعارات الجاية بميعادها. open هو اللي بيتفتح لما تدوس على الإشعار */
+  function alerts(st, t0, span) {
+    t0 = t0 || today(); const c = notify(st), end = addDays(t0, span || 90), out = [], ahead = n => n === 1 ? 'بكرة' : n === 2 ? 'بعد يومين' : 'بعد ' + n + ' أيام';
+    const add = (d, title, body, open) => { if (d >= addDays(t0, -1) && d <= end) out.push({ at: d + 'T' + c.at, title, body, open }); };
+    // قبل الميعاد، ويوم الميعاد، ولو ما اتأكدش: بعده بيوم وبتلاتة
+    const chain = (x, before, name, askText) => {
+      const open = `pay:${x.kind}:${x.id}:${x.n}`, sum = cash(x.amount);
+      if (before) add(addDays(x.due, -before), `${name} ${ahead(before)}`, sum, open);
+      add(x.due, `${name} النهارده`, `${sum}. ${askText}`, open);
+      [1, 3].forEach(n => add(addDays(x.due, n), `لسه ما أكدتش: ${name}`, `${sum}. ${askText}`, open));
+    };
+    const lim = addDays(end, 3);
+    commitments(st, lim, t0).forEach(x => chain(x, c.before, { gam: 'قسط ', plan: 'قسط ', bill: '', debt: 'سداد دين ' }[x.kind] + x.title, 'دفعته؟ دوس للتأكيد'));
+    expected(st, lim, t0).forEach(x => chain(x, x.kind === 'income' ? 0 : c.before, x.kind === 'gamin' ? 'قبض ' + x.title : x.kind === 'lent' ? 'فلوسك عند ' + x.title : x.title, x.kind === 'income' ? 'نزل؟ دوس للتأكيد' : 'استلمتها؟ دوس للتأكيد'));
+    cardDues(st, t0).filter(x => x.due).forEach(x => {
+      const a = st.accounts.find(y => y.id === x.id), n = a.remind || c.before, open = `pay:card:${x.id}:0`;
+      add(addDays(x.due, -n), `سداد ${x.title} ${ahead(n)}`, `عليك ${cash(x.amount)}`, open);
+      add(x.due, `آخر يوم لسداد ${x.title}`, `عليك ${cash(x.amount)}. سددت؟ دوس للتأكيد`, open);
+    });
+    st.reminders.filter(r => !r.done).forEach(r => add(r.date, r.title, 'تذكير', 'page:home'));
+    const ny = (Number(t0.slice(0, 4)) + (yearDue(st, t0) ? 0 : 1)) + '-01-01';
+    add(ny, 'سنة جديدة', `اكتب معاك كام وابدأ ${ny.slice(0, 4)}`, 'year');
+    return out.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0).slice(0, 300);
   }
 
   /* ---------- تحليل الرسائل ---------- */
@@ -548,6 +625,8 @@
     st.txs.forEach(t => { delete t.reversedBy; delete t.updatedAt; });
     // لو الجهازين لغوا نفس الحركة، الإلغاء يتحسب مرة واحدة
     st.txs = st.txs.filter(t => { if (!t.reversalOf) return true; if (seen.has(t.reversalOf) || !by.has(t.reversalOf)) return false; seen.add(t.reversalOf); by.get(t.reversalOf).reversedBy = t.id; return true; });
+    // لو السنة اتقفلت من جهازين، رصيد أول السنة يتحسب مرة واحدة
+    const yo = new Set(), twice = new Set(); st.txs.forEach(t => { if (live(t) && t.link && t.link.kind === 'yopen') { const k = linkKey(t.link); if (yo.has(k)) twice.add(t.id); yo.add(k); } }); if (twice.size) st.txs = st.txs.filter(t => !twice.has(t.id));
     const m = new Map(); st.txs.forEach(t => { if (live(t) && t.msgId) m.set(t.msgId, t.id); });
     st.messages.forEach(x => { if (m.has(x.id)) { x.status = 'approved'; x.txId = m.get(x.id); } else if (x.status === 'approved') { x.status = 'pending'; x.txId = null; } });
     scrub(st);
@@ -583,7 +662,7 @@
   return {
     uid, clone, iso, today, digits, toMinor, validDate, addMonths, addDays, diffDays, nextDay, norm,
     blank, post, reverse, amend, similar, live, effects, balances, audit, fail,
-    dueOf, schedule, done, debtPaid, debtLeft, gamTotal, gamReceive, commitments, cardDues, expected, windowEnd, available, report,
+    dueOf, schedule, done, debtPaid, debtLeft, gamTotal, gamReceive, commitments, cardDues, expected, windowEnd, available, report, closedTo, balancesAt, movement, yearDue, closeYear, reopenYear, notify, alerts,
     sanitize, parseMessage, addMessage, approve, reject, parseQuick, phone, mail, secret, inviteCode, inviteRead, migrate, heal, scrub, learn, pack, unpack, check
   };
 });

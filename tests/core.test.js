@@ -130,3 +130,29 @@ test('نفس العملية من صورة ومن رسالة ما بتتسجلش 
   A.notEqual(C.addMessage(s, REAL[2].replace('22:52', '22:53').replace('408e7240', '508e7240'), 'shot', T).status, 'dup'); A.notEqual(C.addMessage(s, REAL[1], 'paste', T).status, 'dup'); A.notEqual(C.addMessage(s, REAL[1].replace('**6939', '**1111'), 'shot', T).status, 'dup');
   const m = C.parseMessage(REAL[0].replace('********7735', ''), s, T); A.ok(m.flags.includes('notail') && m.status === 'fix');
 });
+test('قفل السنة: الأرصدة الجديدة بتبدأ، والقديمة محفوظة ومقفولة، والفتح بيرجّع كل حاجة', () => {
+  const s = C.blank(), N = '2027-01-03'; s.accounts.forEach(a => a.openDate = '2026-05-01'); s.accounts[1].opening = 500000; s.accounts.push({ id: 'cr', name: 'كريدت', type: 'credit', opening: 0, openDate: '2026-05-01', limit: 2000000, dueDay: 10 });
+  s.gams.push({ id: 'g', name: 'جمعية', share: 1000, count: 10, turn: 9, first: '2026-11-05', freq: 'month', every: 1, accountId: 'cash' });
+  const old = C.post(s, { type: 'expense', amount: 100000, date: '2026-12-20', accountId: 'cib', cat: 'food' }); C.post(s, { type: 'out', amount: 1000, date: '2026-11-05', accountId: 'cash', link: { kind: 'gam', id: 'g', n: 0 } });
+  A.equal(C.yearDue(s, '2026-12-27'), 0); A.equal(C.yearDue(s, N), 2026); A.throws(() => C.closeYear(s, 2025, {}, N));
+  C.post(s, { type: 'expense', amount: 5000, date: '2027-01-02', accountId: 'cib', cat: 'food' });
+  const before = C.balances(s); C.closeYear(s, 2026, { cash: 25000, cib: 380000, vf: 0, cr: -70000 }, N);
+  A.deepEqual(C.balances(s), { cash: 25000, cib: 380000, vf: 0, cr: -70000 }); A.equal(C.yearDue(s, N), 0); A.equal(C.closedTo(s), '2026-12-31');
+  A.equal(C.balancesAt(s, '2026-12-31').cib, 400000); const r = C.report(s, { from: '2027-01-01', to: '2027-12-31' }); A.deepEqual([r.income, r.expense, r.settleIn, r.settleOut, r.fix], [0, 5000, 0, 0, 25000 + 1000 - 15000 - 70000]);
+  A.throws(() => C.reverse(s, old.id), /مقفولة/); A.throws(() => C.amend(s, old.id, { type: 'expense', amount: 1, date: N, accountId: 'cib' }), /مقفولة/); A.throws(() => C.post(s, { type: 'expense', amount: 1, date: '2026-12-31', accountId: 'cib' }), /مقفولة/); A.ok(C.live(old));
+  A.deepEqual(C.commitments(s, '2027-01-10', N).map(x => [x.n, x.overdue]), [[1, true], [2, false]]);
+  A.ok(C.check(C.unpack(C.pack(s)))); const two = C.clone(s), y = two.txs.find(t => t.link && t.link.kind === 'yopen' && t.accountId === 'cib'); two.txs.push({ ...C.clone(y), id: 'zz', createdAt: '2099' }); C.heal(two); A.deepEqual(C.balances(two), C.balances(s));
+  C.reopenYear(s, 2026); A.deepEqual(C.balances(s), before); C.reverse(s, old.id); A.equal(C.yearDue(s, N), 2026); A.equal(C.report(s, {}).fix, 0);
+});
+test('الإشعارات: قبل الميعاد بالأيام اللي اخترتها، ويومه للتأكيد، وبتقف بعد التأكيد', () => {
+  const s = C.blank(), t0 = '2026-12-27'; s.accounts.push({ id: 'cr', name: 'فيزا', type: 'credit', opening: -90000, openDate: t0, limit: 100000, dueDay: 5, remind: 3 });
+  s.incomes.push({ id: 'i', name: 'المرتب', kind: 'salary', amount: 1500000, first: '2026-12-28', freq: 'month', every: 1, accountId: 'cib' }); s.plans.push({ id: 'p', item: 'موبايل', installment: 50000, count: 3, first: '2026-12-31', freq: 'month', every: 1, accountId: 'cash' });
+  s.settings.notify = { before: 2, at: '09:30' }; const l = C.alerts(s, t0), at = o => l.filter(x => x.open === o).map(x => x.at);
+  A.deepEqual(at('pay:income:i:0'), ['2026-12-28T09:30', '2026-12-29T09:30', '2026-12-31T09:30']); A.deepEqual(at('pay:plan:p:0'), ['2026-12-29T09:30', '2026-12-31T09:30', '2027-01-01T09:30', '2027-01-03T09:30']); A.deepEqual(at('pay:card:cr:0'), ['2027-01-02T09:30', '2027-01-05T09:30']); A.deepEqual(at('year'), ['2027-01-01T09:30']);
+  A.equal(l.find(x => x.open === 'pay:card:cr:0').title, 'سداد فيزا بعد 3 أيام'); A.equal(C.notify(s).daily, '21:00');
+  C.post(s, { type: 'income', amount: 1500000, date: '2026-12-28', accountId: 'cib', link: { kind: 'income', id: 'i', n: 0 } }); A.ok(!C.alerts(s, t0).some(x => x.open === 'pay:income:i:0'));
+});
+test('إكسل: الأرصدة بتقفل صح', () => {
+  const X = require('../excel.js'), s = S(); C.post(s, { type: 'income', amount: 70000, fee: 100, date: T, accountId: 'cib', cat: 'salary' }); C.post(s, { type: 'expense', amount: 3000, fee: 50, date: T, accountId: 'cash', cat: 'food', desc: '=HYPERLINK("x")' });
+  C.movement(s, T.slice(0, 7) + '-01', T).forEach(x => A.equal(x.open + x.in - x.out, x.close)); const b = X.file(s, T.slice(0, 7), T), t = new TextDecoder().decode(b); A.equal(b[0], 0x50); A.ok(t.includes('=HYPERLINK(&quot;x&quot;)</t>') && !t.includes('<f>=') && !t.includes('<f>HYPER'));
+});
