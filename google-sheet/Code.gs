@@ -36,6 +36,7 @@ function doGet() {
 function doPost(e) {
   let q;
   try { q = JSON.parse(e.postData.contents); } catch (x) { return out_({ error: 'bad' }); }
+  if (q && q.op === 'invite') return out_(invite_(q)); // للمدعوين: من غير مفتاح، ومش بيرجّع أي بيانات
   const key = PropertiesService.getScriptProperties().getProperty('KEY');
   if (!key || !q || q.key !== key) return out_({ error: 'key' });
   const lock = LockService.getScriptLock(); // جهاز واحد بس يكتب في اللحظة
@@ -44,6 +45,7 @@ function doPost(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     if (q.op === 'sync') return out_(sync_(ss, q));
     if (q.op === 'replace') return out_(replace_(ss, q));
+    if (q.op === 'joined') return out_({ ok: true, joined: joined_() });
     if (q.op === 'tables') return out_(tables_(ss, q));
     return out_({ error: 'bad' });
   } catch (x) {
@@ -53,6 +55,31 @@ function doPost(e) {
     SpreadsheetApp.flush();
     lock.releaseLock();
   }
+}
+
+/**
+ * الدعوات: كل دعوة ليها كود سري وإيميل واحد. أول ما الشخص يدخل، الكود بيتقفل عليه.
+ * الرد نعم أو لا بس.
+ */
+function invite_(q) {
+  const code = String(q.code || ''), email = String(q.email || '').trim().toLowerCase();
+  if (!/^\w{24,80}$/.test(code) || !/^[^\s@]{1,64}@[^\s@]{3,120}$/.test(email)) return { error: 'invite' };
+  const s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DATA);
+  if (!s) return { error: 'invite' };
+  const d = read_(s), pre = epoch_(d) + '~invites~';
+  let v = null;
+  d.rows.forEach(r => { if (r[1] && String(r[0]).indexOf(pre) === 0) { const x = JSON.parse(r[1]).v; if (x && x.code === code) v = x; } });
+  if (!v || v.off) return { error: 'invite' };
+  if (String(v.email || '').toLowerCase() !== email) return { error: 'email' };
+  const p = PropertiesService.getScriptProperties(), k = 'J_' + v.id;
+  if (!p.getProperty(k)) p.setProperty(k, JSON.stringify({ at: new Date().toISOString() }));
+  return { ok: true };
+}
+
+function joined_() {
+  const all = PropertiesService.getScriptProperties().getProperties(), o = {};
+  Object.keys(all).forEach(k => { if (k.indexOf('J_') === 0) o[k.slice(2)] = JSON.parse(all[k]).at; });
+  return o;
 }
 
 function out_(o) {

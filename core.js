@@ -67,7 +67,7 @@
       cards: [],
       categories: CATS.map(([id, name, kind]) => ({ id, name, kind })),
       txs: [], incomes: [], gams: [], plans: [], debts: [], bills: [], budgets: {}, reminders: [],
-      messages: [], audit: [],
+      messages: [], audit: [], invites: [],
       settings: { window: 'salary', windowDays: 30, theme: 'auto', lock: null }
     };
   }
@@ -484,6 +484,21 @@
     }).filter(r => r.amount > 0);
   }
 
+  /* ---------- الدعوات ---------- */
+  /** رقم بصيغة واتساب الدولية: 010... يبقى 2010... */
+  function phone(v) {
+    let d = digits(v).replace(/[\s()+.-]/g, ''); if (!/^\d+$/.test(d)) return '';
+    if (d.startsWith('00')) d = d.slice(2); else if (/^01[0125]\d{8}$/.test(d)) d = '2' + d; else if (/^1[0125]\d{8}$/.test(d)) d = '20' + d;
+    return /^[1-9]\d{7,14}$/.test(d) ? d : '';
+  }
+  const b64 = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), unb64 = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+  const tidy = s => String(s || '').replace(/[\u0000-\u001f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 40);
+  const GATE = /^(?:a\/)?macros\/(?:[\w.-]+\/)?s\/[\w-]{20,200}\/exec$/, HOST = 'https://script.google.com/';
+  const inviteCode = (name, from, url, code) => b64(JSON.stringify([tidy(name), tidy(from), String(url || '').replace(HOST, ''), code || '']));
+  const secret = () => { const a = new Uint8Array(24); globalThis.crypto.getRandomValues(a); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); };
+  const mail = v => { const s = String(v || '').trim().toLowerCase(); return /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(s) ? s : ''; };
+  function inviteRead(s) { try { const [n, f, u, c] = JSON.parse(unb64(s)); if (!GATE.test(u) || !/^\w{24,80}$/.test(c)) return null; return { name: tidy(n), from: tidy(f), url: HOST + u, code: c }; } catch { return null; } }
+
   /* ---------- نقل بيانات النسخة القديمة ---------- */
   function migrate(o) {
     const st = blank(), t0 = today(), m = v => Math.max(0, Math.round(Number(v || 0) * 100));
@@ -529,9 +544,10 @@
   }
   function check(st) {
     if (!st || st.v !== VERSION) return false;
-    for (const k of ['accounts', 'cards', 'categories', 'txs', 'incomes', 'gams', 'plans', 'debts', 'bills', 'reminders', 'messages', 'audit']) if (!Array.isArray(st[k])) return false;
+    if (st.invites === undefined) st.invites = []; // نسخ قبل ميزة الدعوات
+    for (const k of ['accounts', 'cards', 'categories', 'txs', 'incomes', 'gams', 'plans', 'debts', 'bills', 'reminders', 'messages', 'audit', 'invites']) if (!Array.isArray(st[k])) return false;
     const safe = v => typeof v === 'string' && /^[\w-]{1,60}$/.test(v);
-    for (const k of ['accounts', 'cards', 'categories', 'txs', 'incomes', 'gams', 'plans', 'debts', 'bills', 'reminders', 'messages']) if (!st[k].every(x => x && safe(x.id))) return false;
+    for (const k of ['accounts', 'cards', 'categories', 'txs', 'incomes', 'gams', 'plans', 'debts', 'bills', 'reminders', 'messages', 'invites']) if (!st[k].every(x => x && safe(x.id))) return false;
     const ids = new Set(st.accounts.map(a => a.id));
     return !!st.settings && typeof st.budgets === 'object' && st.accounts.every(a => Number.isInteger(a.opening)) &&
       st.txs.every(t => TYPES.includes(t.type) && Number.isInteger(t.amount) && t.amount > 0 && validDate(t.date) && ids.has(t.accountId)) &&
@@ -548,6 +564,6 @@
     uid, clone, iso, today, digits, toMinor, validDate, addMonths, addDays, diffDays, nextDay, norm,
     blank, post, reverse, amend, similar, live, effects, balances, audit, fail,
     dueOf, schedule, done, debtPaid, debtLeft, gamTotal, gamReceive, commitments, cardDues, expected, windowEnd, available, report,
-    sanitize, parseMessage, addMessage, approve, reject, parseQuick, migrate, heal, pack, unpack, check
+    sanitize, parseMessage, addMessage, approve, reject, parseQuick, phone, mail, secret, inviteCode, inviteRead, migrate, heal, pack, unpack, check
   };
 });

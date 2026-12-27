@@ -94,3 +94,7 @@ dialog::backdrop{background:rgba(20,10,32,.55)}@media(min-width:700px){dialog{ma
 .mm{white-space:nowrap}
 #sync{position:sticky;top:0;z-index:4;background:var(--warnbg);color:var(--ink);text-align:center;font-size:14px;padding:6px 16px}@media(min-width:900px){#sync{grid-column:1/-1}}
 nav:empty{visibility:hidden}
+a{color:var(--act)}a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:10px;background:var(--soft);color:var(--ink);font:500 15px Alexandria,Tahoma,sans-serif;text-decoration:none}a.btn.pri{background:var(--act);color:var(--card);flex:1}#sync button{min-height:36px;padding:4px 14px;margin-inline-start:8px;background:var(--act);color:var(--card)}
+.act .pri{flex:1 0 auto}
+details summary{cursor:pointer;color:var(--act);min-height:44px;display:flex;align-items:center}
+#srf textarea{field-sizing:content;min-height:84px}

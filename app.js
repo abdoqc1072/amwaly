@@ -1,11 +1,12 @@
 /* واجهة التطبيق. كل الحسابات في core.js، والملف ده بيعرض وبيستقبل بس. */
 (() => {
   'use strict';
-  const C = Core, KEY = 'myFinanceDB_v3', OLD = 'myFinanceDB', Native = window.Native || null, Cloud = !Native && window.Sheet && Sheet.on ? Sheet : null, LOCK = 'amwaly_lock';
+  const C = Core, KEY = 'myFinanceDB_v3', OLD = 'myFinanceDB', Native = window.Native || null, GD = !Native && window.Drive || null, Cloud = Native ? null : window.Sheet && Sheet.on ? Sheet : GD && GD.on ? GD : null, GUEST = 'amwaly_guest', PASS = 'amwaly_pass', CF = window.AMWALY || {}, web = location.protocol.startsWith('http'), only = !!CF.inviteOnly && !Native && web, LOCK = 'amwaly_lock';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* ---------- التخزين: الحالة كلها بتتحفظ مرة واحدة أو ما تتحفظش خالص ---------- */
+  const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
   let db, page = 'home', tab = 'all', locked = false, notice = '';
   function load() {
     let raw = null;
@@ -60,7 +61,7 @@
   const empty = (t, a, b, d) => `<div class="empty"><p>${t}</p>${a ? `<button data-a="${a}" ${d || ''}>${b}</button>` : ''}</div>`;
 
   function render() {
-    if (locked) return;
+    if (locked) return; if (hello) return showHello(); if (shut) return showShut();
     // نحافظ على اللي بيتكتب لو الشاشة اترسمت تاني (مثلاً وصل تعديل من جهاز تاني)
     const keep = ['q', 'raw'].map(i => [i, ($('#' + i) || {}).value]), foc = document.activeElement && ['q', 'raw', 'fq'].includes(document.activeElement.id) ? document.activeElement : null, fid = foc && foc.id, pos = foc && foc.selectionStart;
     const w = waiting(), bd = w ? `<i class="badge" style="font-style:normal">${w}</i>` : '';
@@ -74,9 +75,9 @@
     if (fid && $('#' + fid)) { $('#' + fid).focus({ preventScroll: true }); try { $('#' + fid).setSelectionRange(pos, pos); } catch { } }
     if (Cloud) showSync();
   }
-  let sync = 'saved';
-  function showSync() { const e = $('#sync'); if (!e) return; const t = { saved: '', saving: '', offline: 'مش واصلين للشيت. تعديلاتك محفوظة على الجهاز ده وهتتبعت أول ما الاتصال يرجع.', stale: 'مش واصلين للشيت دلوقتي، ممكن اللي قدامك يكون قديم.', key: 'مفتاح الشيت اتغيّر، والمزامنة واقفة. اربط تاني من الإعدادات.', broken: 'فيه مشكلة في صفحة _data، والمزامنة واقفة.' }[sync]; e.textContent = t; e.hidden = !t; }
-  function go(p, t) { page = p; if (t) tab = t; else if (p === 'due') tab = 'all'; closeSheet(); render(); scrollTo(0, 0); $('#view').focus({ preventScroll: true }); }
+  let sync = 'saved', hello = null, shut = '', joined = null;
+  function showSync() { const e = $('#sync'); if (!e) return; const t = { saved: '', saving: '', offline: 'مش واصلين للشيت. تعديلاتك محفوظة على الجهاز ده وهتتبعت أول ما الاتصال يرجع.', stale: 'مش واصلين للشيت دلوقتي، ممكن اللي قدامك يكون قديم.', key: 'مفتاح الشيت اتغيّر، والمزامنة واقفة. اربط تاني من الإعدادات.', broken: 'فيه مشكلة في صفحة _data، والمزامنة واقفة.', auth: 'الدخول بجوجل خلص وقته. تعديلاتك محفوظة على الجهاز لحد ما تكمّل.', gone: 'مش لاقيين شيت «أموالي» على Drive. لو مسحته، رجّعه من سلة المهملات وحدّث الصفحة.' }[sync]; e.textContent = t; e.hidden = !t; if (sync === 'auth') e.insertAdjacentHTML('beforeend', ' <button data-a="gresume">كمّل بجوجل</button>'); }
+  function go(p, t) { page = p; if (p === 'set' && Cloud && Cloud === Sheet && db.invites.length) Sheet.joined().then(j => { if (JSON.stringify(j) !== JSON.stringify(joined)) { joined = j; if (page === 'set' && !sheet.open) render(); } }).catch(() => { }); if (t) tab = t; else if (p === 'due') tab = 'all'; closeSheet(); render(); scrollTo(0, 0); $('#view').focus({ preventScroll: true }); }
 
   /* ---------- الصفحات ---------- */
   function dueRow(o) {
@@ -117,6 +118,7 @@
         ${wait ? `<li><div class="t"><b>${plural(wait, 'رسالة', 'رسالتين', 'رسائل', 'رسالة')} مستنية مراجعتك</b></div><button data-a="go" data-p="msg">راجع</button></li>` : ''}
         ${lateIn.concat(late).map(dueRow).join('')}
         ${rem.map(r => `<li><div class="t"><b>${esc(r.title)}</b><small>تذكير، ${when(r.date)}</small></div><button data-a="remDone" data-id="${r.id}">خلصت</button></li>`).join('')}</ul></section>` : ''}
+      ${canInstall() && !ls.get('amwaly_noinst') ? `<section class="sec box"><header><div><h2>ثبّت أموالي على جهازك</h2><p class="mute small">يفتح من أيقونة زي أي تطبيق، ويشتغل من غير نت.</p></div></header><div class="act"><button class="pri" data-a="install">ثبّت التطبيق</button><button data-a="noinst">مش دلوقتي</button></div></section>` : ''}
       <section class="sec"><header><h2>حساباتي</h2><button class="txt" data-a="go" data-p="acc">كل الحسابات</button></header><div class="strip">${db.accounts.filter(x => !x.archived).map(x => `<button class="acc" data-a="accV" data-id="${x.id}"><small>${esc(x.name)}</small><span class="m ${b[x.id] < 0 ? 'bad' : ''}">${b[x.id] < 0 ? '−' : ''}${num(Math.abs(b[x.id]))}</span></button>`).join('')}</div></section>
       <div class="two"><section class="sec"><header><h2>الجاي عليك</h2><button class="txt" data-a="go" data-p="due">كل الالتزامات</button></header>${next.length ? `<ul class="list">${next.map(dueRow).join('')}</ul>` : empty('مفيش حاجة عليك في الـ45 يوم الجايين.')}</section>
       <section class="sec"><header><h2>آخر الحركات</h2><button class="txt" data-a="go" data-p="tx">كل الحركات</button></header>${db.txs.length ? `<ul class="list">${sorted().filter(C.live).slice(0, 5).map(txRow).join('')}</ul>` : empty('أول مصروف تسجله هيظهر هنا.', 'txF', 'سجّل مصروف')}</section></div>
@@ -160,7 +162,7 @@
       const S = { approved: ['متسجلة', 'ok'], rejected: ['مرفوضة', 'mute'], dup: ['مكررة', 'warn'] };
       return `<div class="head"><h1>رسائل البنك</h1></div>
       ${Native && Native.hasAccess && !Native.hasAccess() ? `<div class="note"><p>عشان التطبيق يلقط رسائل البنك لوحده، اسمح له يقرأ الإشعارات. بنقرأ إشعارات CIB وVodafone Cash بس، وأكواد التأكيد ما بتتخزنش.</p><button data-a="access">افتح إعدادات الإشعارات</button></div>` : ''}
-      <form class="box" id="paste"><label for="raw"><h2>الصق رسالة</h2></label><p class="mute small">رسالة CIB أو Vodafone Cash. مفيش حاجة بتتسجل قبل ما توافق عليها.</p><textarea id="raw" name="raw" required></textarea><div class="act"><button class="pri">اقرأ الرسالة</button></div></form>
+      <form class="box" id="paste"><label for="raw"><h2>الصق رسالة</h2></label><p class="mute small">رسالة CIB أو Vodafone Cash. مفيش حاجة بتتسجل قبل ما توافق عليها.</p><textarea id="raw" name="raw" required></textarea><div class="act"><button class="pri">اقرأ الرسالة</button>${canShot ? '<button type="button" data-a="shot">ارفع اسكرين شوت</button><input type="file" id="shot" accept="image/*" multiple hidden>' : ''}</div>${canShot ? '<p class="mute small" style="margin-top:8px">الصورة بتتقري على جهازك، وما بتتبعتش ولا بتتحفظ. أول مرة بتحمّل حوالي 9 ميجا.</p>' : ''}</form>
       <section class="sec"><header><h2>مستنية مراجعتك</h2></header>${w.map(msgBox).join('') || empty('مفيش رسائل مستنية.')}</section>
       ${o.length ? `<section class="sec"><header><h2>رسائل سابقة</h2></header><ul class="list">${o.map(m => `<li><div class="t"><b>${m.amount ? M(m.amount) : 'من غير مبلغ'}</b><small>${esc(srcName(m))}، ${D(m.date)}، <span class="${S[m.status][1]}">${S[m.status][0]}</span></small></div>${m.status === 'approved' ? `<button data-a="tx" data-id="${m.txId}">الحركة</button>` : `<button data-a="unrej" data-id="${m.id}">${m.status === 'dup' ? 'مش مكررة' : 'رجّعها'}</button>`}</li>`).join('')}</ul></section>` : ''}`;
     },
@@ -181,7 +183,9 @@
       const s = db.settings, opt = (v, n) => `<option value="${v}" ${s.window === v ? 'selected' : ''}>${n}</option>`;
       return `<div class="head"><h1>الإعدادات</h1></div>
       <section class="box"><h2>حساب المتاح للصرف</h2><p class="mute small">بنخصم الالتزامات اللي ميعادها قبل:</p><div class="filters" style="margin-top:8px"><select id="sw" aria-label="فترة الالتزامات">${opt('salary', 'المرتب الجاي')}${opt('month', 'آخر الشهر')}${opt('days', 'عدد أيام')}</select>${s.window === 'days' ? `<input id="sd" type="number" min="1" max="365" value="${s.windowDays}" aria-label="عدد الأيام">` : ''}</div><p class="mute small">الالتزامات المتأخرة واللي على بطاقات الائتمان بتتخصم دايماً.</p></section>
-      ${Native || !window.Sheet ? '' : `<section class="box"><h2>Google Sheet</h2>${Cloud ? `<p class="mute small" id="ls">${Cloud.last ? 'آخر مزامنة ' + new Date(Cloud.last).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' }) : 'لسه ما زامناش'}${Cloud.pending() ? '، وفيه تعديلات مستنية' : ''}</p><div class="act"><button class="pri" data-a="devLink">اربط جهاز تاني</button><button data-a="syncNow">زامن دلوقتي</button><button class="del" data-a="unlink">افصل الشيت</button></div>` : `<p class="mute small">اربط التطبيق بشيت على حسابك في جوجل، وهتلاقي نفس البيانات على الموبايل واللاب. الخطوات في ملف README.</p><div class="act"><button class="pri" data-a="linkF">اربط الشيت</button></div>`}</section>`}
+      ${Native || !window.Sheet ? '' : syncBox()}
+      ${Cloud && Cloud === Sheet ? inviteBox() : ''}
+      ${web && !Native && !standalone() ? `<section class="box"><h2>تثبيت التطبيق</h2><p class="mute small">يفتح من أيقونة على جهازك، ويشتغل من غير نت. على أندرويد تقدر كمان تشارك الاسكرين شوت معاه على طول.</p><div class="act"><button class="pri" data-a="install">ثبّت التطبيق</button></div></section>` : ''}
       <section class="box"><h2>نسخة احتياطية</h2><p class="mute small">${Cloud ? 'بياناتك في Google Sheet بتاعك، ومنها نسخة على الجهاز ده. خد نسخة احتياطية برضه كل فترة.' : 'بياناتك على الجهاز ده بس. لو مسحت بيانات المتصفح أو ضاع الجهاز، النسخة دي هي اللي هترجعها.'} الملف مش متشفر، فاحفظه في مكان آمن.</p><p class="small">${s.lastBackup ? 'آخر نسخة: ' + D(s.lastBackup) : 'لسه ما أخدتش نسخة.'}</p><div class="act"><button class="pri" data-a="backup">احفظ نسخة</button><button data-a="restore">استرجع نسخة</button><input type="file" id="file" accept=".json,application/json" hidden></div></section>
       <section class="box"><h2>قفل التطبيق</h2><p class="mute small">رقم سري يمنع حد يفتح التطبيق على جهازك. القفل بيخفي الشاشة وما بيشفرش البيانات.</p><div class="act"><button data-a="lockF">${lk() ? 'غيّر الرقم السري' : 'فعّل القفل'}</button>${lk() ? '<button class="del" data-a="lockOff">إلغاء القفل</button>' : ''}</div></section>
       <section class="box"><header><h2>تذكيرات</h2><button data-a="remF">أضف تذكير</button></header>${db.reminders.filter(r => !r.done).map(r => `<div class="cat"><div><span>${esc(r.title)}</span><span class="mute">${when(r.date)}</span></div></div>`).join('') || '<p class="mute small">مفيش تذكيرات.</p>'}${'Notification' in window && Notification.permission === 'default' ? '<div class="act"><button data-a="notif">فعّل تنبيهات المتصفح</button></div>' : ''}</section>
@@ -191,6 +195,15 @@
       <section class="box"><h2>مسح كل البيانات</h2><p class="mute small">${Cloud ? 'بيمسح كل حاجة من الشيت ومن كل أجهزتك.' : 'بيمسح كل حاجة من الجهاز نهائياً.'}</p><button class="del" data-a="wipe">امسح كل البيانات</button></section>`;
     }
   };
+  function syncBox() {
+    const st = Cloud && `<p class="mute small">${Cloud.last ? 'آخر مزامنة ' + new Date(Cloud.last).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' }) : 'لسه ما زامناش'}${Cloud.pending() ? '، وفيه تعديلات مستنية' : ''}</p>`;
+    if (!Cloud) return `<section class="box"><h2>المزامنة بين أجهزتك</h2><p class="mute small">بياناتك دلوقتي على الجهاز ده بس.</p>${GD && GD.enabled ? `<p class="mute small" style="margin-top:8px">ادخل بجوجل، وهنعمل لك شيت اسمه «أموالي» على Drive بتاعك.</p>` : ''}<div class="act">${GD && GD.enabled ? '<button class="pri" data-a="gjoin">ادخل بجوجل</button>' : ''}<button data-a="linkF">اربط شيت بمفتاح</button></div></section>`;
+    if (Cloud === GD) return `<section class="box"><h2>حساب جوجل</h2><p class="small"><bdi>${esc(GD.cfg().email)}</bdi></p>${st}<p class="mute small">بياناتك في شيت «أموالي» على Drive بتاعك. على أي جهاز تاني افتح نفس الموقع وادخل بنفس الأكونت.</p><div class="act"><button class="pri" data-a="syncNow">زامن دلوقتي</button><a class="btn" href="https://docs.google.com/spreadsheets/d/${esc(GD.cfg().file)}/edit" target="_blank" rel="noopener noreferrer">افتح الشيت</a><button class="del" data-a="unlink">سجّل خروج</button></div></section>`;
+    return `<section class="box"><h2>Google Sheet</h2>${st}<div class="act"><button class="pri" data-a="devLink">اربط جهاز تاني</button><button data-a="syncNow">زامن دلوقتي</button><button class="del" data-a="unlink">افصل الشيت</button></div></section>`;
+  }
+  const inviteBox = () => `<section class="box"><h2>ادعُ حد يستخدم التطبيق</h2><p class="mute small">كل واحد بياناته على Drive بتاعه هو. مش هتشوف بياناته، ومش هيشوف بياناتك.</p>${GD && GD.enabled ? `<div class="act"><button class="pri" data-a="invF">اعمل دعوة</button></div>` : '<p class="warn small" style="margin-top:8px">ناقص إعداد الدخول بجوجل مرة واحدة. الخطوات في README.</p>'}${db.invites.length ? `<ul class="list" style="margin-top:14px">${db.invites.slice().reverse().map(i => `<li><div class="t"><b>${esc(i.name)}</b><small><bdi>${esc(i.email)}</bdi></small><small>${i.off ? '<span class="bad">موقوف</span>' : joined && joined[i.id] ? '<span class="ok">دخل</span>' : 'لسه ما دخلش'}، ${D(i.date)}</small></div><button data-a="invV" data-id="${i.id}">اللينك</button><button class="${i.off ? '' : 'del'}" data-a="invO" data-id="${i.id}">${i.off ? 'شغّله' : 'وقّفه'}</button></li>`).join('')}</ul>` : ''}</section>`;
+  const inviteUrl = i => location.origin + location.pathname.replace(/index\.html$/, '') + '#invite=' + C.inviteCode(i.name, db.settings.myName, Sheet.cfg().url, i.code);
+  const inviteText = i => `أهلاً ${i.name}، ده تطبيق أموالي لمتابعة المصاريف والأقساط والجمعيات.\nافتح اللينك وادخل بجوجل بالإيميل ${i.email}، وبياناتك هتتحفظ على Drive بتاعك إنت بس. اللينك ليك لوحدك:\n${inviteUrl(i)}`;
   const F = { q: '', m: '', a: '', t: '' }, R = { from: T().slice(0, 7) + '-01', to: T() };
   const sorted = () => db.txs.slice().sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   function filteredTx() {
@@ -562,11 +575,38 @@
       saveFile('amwaly-mawaeed.ics', 'text/calendar', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//amwaly//AR', ...l.flatMap(x => ['BEGIN:VEVENT', `UID:${x.kind}-${x.id}-${x.n}@amwaly`, 'DTSTAMP:' + st, 'DTSTART;VALUE=DATE:' + x.due.replace(/-/g, ''), 'SUMMARY:' + e(`${KIND[x.kind]}: ${x.title} (${num(x.amount)} ج.م)`), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + e(x.title), 'TRIGGER:-PT12H', 'END:VALARM', 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n'));
       toast('افتح الملف على الموبايل وهيتضاف للتقويم');
     },
-    backup: () => { commit(s => { s.settings.lastBackup = T(); }); saveFile(`amwaly-backup-${T()}.json`, 'application/json', JSON.stringify(C.pack(db))); },
-linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k: 'url', label: 'رابط Web app', req: 1, full: 1, ph: 'https://script.google.com/macros/s/.../exec' }, { k: 'key', label: 'مفتاح الربط', req: 1, full: 1, hint: 'من صفحة «الربط» في الشيت' }], save: v => { const x = { url: v.url, key: v.key }; if (!Sheet.valid(x)) C.fail('راجع الرابط والمفتاح. الرابط بيبدأ بـ https://script.google.com وآخره /exec.'); return linkTo(x); } }),
+    backup: () => { if (!shut) commit(s => { s.settings.lastBackup = T(); }); saveFile(`amwaly-backup-${T()}.json`, 'application/json', JSON.stringify(C.pack(db))); },
+    invF: () => form({
+      title: 'دعوة جديدة', ok: 'اعمل اللينك', fields: [
+        { k: 'name', label: 'اسمه', req: 1, len: 40, full: 1 }, { k: 'phone', label: 'رقم الواتساب', t: 'tel', mode: 'tel', req: 1, len: 24, full: 1, ph: '010...', hint: 'لو الرقم من بره مصر، اكتبه بكود الدولة: +966...' },
+        { k: 'email', label: 'إيميل جوجل بتاعه', t: 'email', mode: 'email', req: 1, len: 120, full: 1, ph: 'name@gmail.com', hint: 'اللينك هيشتغل بالإيميل ده بس' },
+        { k: 'me', label: 'اسمك اللي هيظهر له', v: db.settings.myName, req: 1, len: 40, full: 1 }],
+      save: v => { const phone = C.phone(v.phone); if (!phone) C.fail('الرقم مش صحيح. مثال: 01012345678'); const email = C.mail(v.email); if (!email) C.fail('الإيميل مش صحيح.'); let id; commit(s => { s.settings.myName = v.me; const o = s.invites.find(i => i.email === email); if (o) { Object.assign(o, { name: v.name, phone, date: T(), off: false }); id = o.id; } else { id = C.uid(); s.invites.push({ id, name: v.name, phone, email, code: C.secret(), date: T() }); } C.audit(s, 'save', 'invites', id, null, { name: 'دعوة ' + v.name }); }); ACT.invV({ id }); return true; }
+    }),
+    invV: d => { const i = g('invites', d.id), t = inviteText(i); open('دعوة ' + esc(i.name), `${CF.googleProject ? `<div class="note" style="margin:0 0 14px"><p><b>1. ضيف إيميله عند جوجل</b></p><p class="small">من غير الخطوة دي جوجل مش هتخليه يدخل. انسخ الإيميل، وافتح الصفحة، وتحت Test users دوس Add users والصقه.</p><div class="act" style="margin-top:10px"><button data-a="cpMail" data-id="${i.id}">انسخ الإيميل</button><a class="btn" target="_blank" rel="noopener noreferrer" href="https://console.cloud.google.com/auth/audience?project=${encodeURIComponent(CF.googleProject)}">افتح صفحة جوجل</a></div></div><p style="margin-bottom:8px"><b>2. ابعت له اللينك</b></p>` : ''}<textarea id="cp" readonly style="min-height:150px">${esc(t)}</textarea><div class="act"><a class="btn pri" target="_blank" rel="noopener noreferrer" href="https://wa.me/${encodeURIComponent(i.phone)}?text=${encodeURIComponent(t)}">ابعت على واتساب</a><button data-a="copy">انسخ الرسالة</button></div><p class="mute small" style="margin-top:12px">اللينك شغال بإيميله بس، ومفيهوش مفتاحك ولا أي حاجة من بياناتك. تقدر توقفه في أي وقت.</p>`); },
+    cpMail: async d => { try { await navigator.clipboard.writeText(g('invites', d.id).email); toast('الإيميل اتنسخ'); } catch { toast(g('invites', d.id).email); } },
+    invO: async d => { const i = g('invites', d.id); if (!i.off && !await ask('توقف الدعوة؟', `${esc(i.name)} مش هيقدر يستخدم التطبيق من أول مرة يفتحه وهو متصل بالنت. بياناته هتفضل على Drive بتاعه.`, 'وقّفها', true)) return; commit(s => { const x = s.invites.find(y => y.id === d.id); x.off = !x.off; C.audit(s, 'save', 'invites', x.id, null, { name: 'دعوة ' + x.name }, x.off ? 'إيقاف' : 'تشغيل'); }); toast(i.off ? 'اشتغلت' : 'وقفت'); },
+    install: async () => { if (prompt0) { const p = prompt0; prompt0 = null; p.prompt(); const r = await p.userChoice; if (r.outcome === 'accepted') toast('بيتثبّت على جهازك'); return render(); } open('ثبّت التطبيق', /iphone|ipad|ipod/i.test(navigator.userAgent) || (/mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? '<ol class="steps"><li><span>افتح الموقع من <b>Safari</b></span></li><li><span>دوس زرار المشاركة تحت</span></li><li><span>اختار <b>إضافة إلى الشاشة الرئيسية</b> (Add to Home Screen)</span></li></ol>' : '<ol class="steps"><li><span>افتح الموقع من <b>Chrome</b> أو Edge</span></li><li><span>افتح قايمة المتصفح (النقط الثلاثة)</span></li><li><span>اختار <b>تثبيت التطبيق</b> (Install) أو الإضافة للشاشة الرئيسية</span></li></ol><p class="mute small">على الكمبيوتر ممكن تلاقي أيقونة التثبيت جنب عنوان الموقع. لو مش ظاهرة، يبقى التطبيق متثبّت بالفعل.</p>'); },
+    noinst: () => { ls.set('amwaly_noinst', '1'); render(); },
+    shot: () => $('#shot').click(),
+    shotX: d => { const e = $('#sr' + d.i); e.remove(); if (!$('#srf textarea')) closeSheet(); },
+    invP: () => form({ title: 'عندي دعوة', ok: 'افتح الدعوة', fields: [{ k: 'l', label: 'الصق لينك الدعوة', req: 1, full: 1 }], save: v => { const m = /#invite=([\w-]+)/.exec(v.l), x = m && C.inviteRead(m[1]); if (!x) C.fail('اللينك ناقص. انسخه كله من الرسالة.'); hello = x; ls.set(GUEST, JSON.stringify(x)); closeSheet(); render(); return true; } }),
+    invX: async d => { const i = g('invites', d.id); if (await ask('تحذف الدعوة؟', `هنشيل ${esc(i.name)} من القايمة عندك. ده مش بيوقف استخدامه للتطبيق، لأن بياناته على حسابه.`, 'احذف', true)) { commit(s => { s.invites = s.invites.filter(x => x.id !== d.id); C.audit(s, 'remove', 'invites', d.id, null, { name: 'دعوة ' + i.name }); }); toast('اتحذفت'); } },
+    gjoin: async () => { try { await GD.sign(); let ps = null;
+      if (only) { const me = await GD.me(); try { await Sheet.invite(hello.url, hello.code, me); } catch (e) { GD.forget(); C.fail(gateSay(e, me)); } ps = { url: hello.url, code: hello.code, email: me, at: Date.now() }; }
+      toast('بنجهز ملفك على Drive...'); const c = await GD.openFile(); if (ps) ls.set(PASS, JSON.stringify(ps)); await linkTo(c, GD); } catch (e) { if (e.user) throw e; if (!e.code) console.error(e); C.fail(GD.say(e)); } },
+    gresume: async () => { try { await GD.resume(); if (sync === 'saved') toast('كله متزامن'); } catch (e) { if (!e.code) console.error(e); C.fail(GD.say(e)); } },
+    glocal: () => { try { localStorage.removeItem(GUEST); } catch { } hello = null; render(); },
+    linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k: 'url', label: 'رابط Web app', req: 1, full: 1, ph: 'https://script.google.com/macros/s/.../exec' }, { k: 'key', label: 'مفتاح الربط', req: 1, full: 1, hint: 'من صفحة «الربط» في الشيت' }], save: v => { const x = { url: v.url, key: v.key }; if (!Sheet.valid(x)) C.fail('راجع الرابط والمفتاح. الرابط بيبدأ بـ https://script.google.com وآخره /exec.'); return linkTo(x); } }),
     devLink: () => { const u = location.origin + location.pathname + '#link=' + Cloud.code(); open('اربط جهاز تاني', `<p>افتح الرابط ده على الجهاز التاني مرة واحدة، وهيتربط لوحده.</p><p class="note">الرابط فيه مفتاح بياناتك. ابعته لنفسك بس، وامسح الرسالة بعدها.</p><textarea id="cp" readonly style="margin-top:12px;direction:ltr">${esc(u)}</textarea><div class="act"><button class="pri" data-a="copy">انسخ الرابط</button></div>`); },
-    syncNow: async () => { await Cloud.sync(); render(); toast(sync === 'saved' ? 'كله متزامن' : 'المزامنة ما كملتش. اتأكد من الإنترنت.'); },
-    unlink: async () => { const p = Cloud.pending(); if (!await ask('تفصل الشيت؟', (p ? 'فيه تعديلات لسه ما وصلتش للشيت. ' : '') + 'بياناتك هتفضل في الشيت، وهتفضل نسخة منها على الجهاز ده من غير مزامنة.', 'افصل', true)) return; localStorage.setItem(KEY, JSON.stringify(db)); await Cloud.unlink(); location.reload(); },
+    syncNow: async () => { if (sync === 'auth') return ACT.gresume(); await Cloud.sync(); if (sync === 'auth') return showSync(); render(); toast(sync === 'saved' ? 'كله متزامن' : 'المزامنة ما كملتش. اتأكد من الإنترنت.'); },
+    unlink: async () => {
+      const p = Cloud.pending(), gd = Cloud === GD;
+      if (!await ask(gd ? 'تسجّل خروج؟' : 'تفصل الشيت؟', (p ? 'فيه تعديلات لسه ما اتزامنتش. ' : '') + (gd ? 'بياناتك هتفضل على Drive بتاعك، وهتتشال من الجهاز ده' + (p ? ' ما عدا نسخة فيها التعديلات اللي ما وصلتش.' : '.') : 'بياناتك هتفضل في الشيت، وهتفضل نسخة منها على الجهاز ده من غير مزامنة.'), gd ? 'سجّل خروج' : 'افصل', true)) return;
+      if (gd && !p) localStorage.removeItem(KEY); else localStorage.setItem(KEY, JSON.stringify(db));
+      if (gd) { let q = null; try { q = JSON.parse(ls.get(PASS)); } catch { } localStorage.removeItem(PASS); if (q) ls.set(GUEST, JSON.stringify({ name: '', from: '', url: q.url, code: q.code })); }
+      await Cloud.unlink(); location.reload();
+    },
     copy: async () => { try { await navigator.clipboard.writeText($('#cp').value); toast('اتنسخ'); } catch { $('#cp').select(); toast('النص متحدد. انسخه من القايمة.'); } },
     restore: () => $('#file').click(),
     lockF: () => {
@@ -611,15 +651,49 @@ linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k
     } catch (x) { toast(x.user ? x.message : 'مقدرناش نسترجع الملف، وبياناتك زي ما هي.'); }
   }
 
-  async function linkTo(x) {
-    let r; try { r = await Sheet.probe(x); } catch (e) { C.fail(Sheet.say(e)); }
+  async function linkTo(x, S = Sheet) {
+    let r; try { r = await S.probe(x); } catch (e) { C.fail(S.say(e)); }
     const mine = db.txs.length || db.accounts.some(a => a.opening) || db.gams.length + db.plans.length + db.debts.length + db.bills.length + db.incomes.length;
     if (r.has) {
       if (!r.state || !C.check(r.state)) C.fail('فيه مشكلة في بيانات الشيت. رجّعه لنسخة أقدم من File > Version history.');
       if (mine && !await ask('الشيت فيه بيانات', `فيه ${r.state.txs.filter(C.live).length} حركة. هنستخدمها بدل اللي على الجهاز ده. لو محتاج بيانات الجهاز، ارجع وخد نسخة احتياطية الأول.`, 'استخدم بيانات الشيت')) return false;
     }
-    try { await Sheet.link(x, r.has ? null : db); } catch (e) { C.fail(Sheet.say(e)); }
+    try { await S.link(x, r.has ? null : db); } catch (e) { C.fail(S.say(e)); }
+    try { localStorage.removeItem(GUEST); } catch { }
     location.reload(); return false;
+  }
+
+  /* التثبيت */
+  let prompt0 = null; const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  function canInstall() { return !Native && web && !standalone() && (!!prompt0 || /android|iphone|ipad/i.test(navigator.userAgent)); }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt0 = e; if (db && !locked && page === 'home' && !sheet.open) render(); });
+  window.addEventListener('appinstalled', () => { prompt0 = null; toast('التطبيق اتثبّت'); if (db) render(); });
+
+  /* الاسكرين شوت */
+  const canShot = !Native && web && !!window.Ocr && 'WebAssembly' in window;
+  async function readShots(files) {
+    files = [...files].filter(f => !f.type || f.type.startsWith('image/')).slice(0, 5); if (!files.length) return toast('اختار صورة.');
+    if (files.some(f => f.size > 2.5e7)) return toast('الصورة أكبر من المتوقع.');
+    let gone = false; const stop = () => { gone = true; }; open('بنقرا الصورة...', '<div class="meter"><i id="op" style="width:4%"></i></div><p class="mute small" style="margin-top:10px">ممكن تاخد كام ثانية، وأول مرة أكتر شوية.</p>'); sheet.addEventListener('close', stop, { once: true });
+    let out = [], secret = 0;
+    try {
+      for (let i = 0; i < files.length; i++) { const l = await Ocr.read(files[i], p => { const e = $('#op'); if (e) e.style.width = Math.max(4, (i + p) / files.length * 100) + '%'; }); if (gone) return; l.forEach(m => C.sanitize(m.text).blocked ? secret++ : out.push(m)); }
+    } catch (e) { console.error(e); if (gone) return; return open('مقدرناش نقرا الصورة', '<p>جرّب صورة أوضح، أو اتأكد من الإنترنت لو دي أول مرة. وتقدر تنسخ الرسالة وتلصقها.</p>'); }
+    sheet.removeEventListener('close', stop);
+    const note = secret ? '<p class="note" style="margin:0 0 12px">شيلنا رسالة فيها كود تأكيد أو رقم سري.</p>' : '';
+    if (!out.length) return open('مفيش رسالة بنك في الصورة', note + '<p>ارفع اسكرين شوت باينة فيه الرسالة كاملة، من غير قص في الأطراف.</p>');
+    const url = URL.createObjectURL(files[0]);
+    open(out.length > 1 ? `لقينا ${plural(out.length, 'رسالة', 'رسالتين', 'رسائل', 'رسالة')}` : 'لقينا رسالة', `${note}<p class="mute">قارن الأرقام بالصورة، وعدّل لو فيه غلط.</p><details style="margin:10px 0"><summary>شوف الصورة</summary><img src="${url}" alt="الاسكرين شوت اللي رفعته" style="width:100%;border-radius:10px;margin-top:8px"></details><form id="srf">${out.map((m, i) => `<div class="q" id="sr${i}"><textarea name="t${i}" aria-label="نص الرسالة ${i + 1}">${esc(m.text)}</textarea>${m.low ? '<p class="warn small">فيه أرقام مش واضحة هنا. راجعها كويس.</p>' : ''}<button type="button" class="del" data-a="shotX" data-i="${i}">شيل الرسالة دي</button></div>`).join('')}<div class="act"><button class="pri">كمّل للمراجعة</button></div></form>`);
+    sheet.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+    $('#srf').onsubmit = e => { e.preventDefault(); const l = [...e.target.querySelectorAll('textarea')].map(x => x.value.trim()).filter(Boolean); if (!l.length) return closeSheet(); try { const r = addRaw(l, 'shot'); go('msg'); toast(r.added ? 'اتقرت. راجعها وسجّلها.' : r.dup ? 'الرسايل دي موجودة قبل كده.' : 'الرسالة فيها كود تأكيد، فما اتخزنتش.'); } catch (x) { toast(x.user ? x.message : 'مقدرناش نحفظ الرسايل.'); } };
+  }
+  /** الدخول من اختصار الأيقونة، أو من مشاركة صورة للتطبيق */
+  let start0 = location.hash;
+  async function entry() {
+    const h = start0; start0 = ''; if (!['#add', '#bank', '#shared'].includes(h) || locked || hello || shut) { if (locked) start0 = h; return; } history.replaceState(null, '', location.pathname);
+    if (h === '#add') return ACT.txF({}); go('msg'); if (h !== '#shared' || !window.caches) return;
+    const c = await caches.open('amwaly-share'), i = await c.match('./shared-image'), t = await c.match('./shared-text'); await Promise.all((await c.keys()).map(k => c.delete(k)));
+    if (i && canShot) readShots([await i.blob()]); else if (t) $('#raw').value = await t.text();
   }
 
   /* القفل */
@@ -632,7 +706,7 @@ linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k
     $('form', L).onsubmit = async e => {
       e.preventDefault(); const i = $('input', L), b = $('button', L); b.disabled = true;
       const good = await pin(C.digits(i.value), lk().salt) === lk().h;
-      if (good) { tries = 0; locked = false; L.hidden = true; L.innerHTML = ''; if (db) render(); pull(); return; }
+      if (good) { tries = 0; locked = false; L.hidden = true; L.innerHTML = ''; if (db) { render(); entry(); } pull(); return; }
       tries++; i.value = ''; $('#le').textContent = 'الرقم غلط.' + (tries >= 5 ? ' استنى شوية وجرّب تاني.' : ''); setTimeout(() => { b.disabled = false; i.focus(); }, tries >= 5 ? 15000 : 400);
     };
   }
@@ -666,7 +740,7 @@ linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k
   /* الأحداث */
   document.addEventListener('click', async e => {
     if (e.target === sheet) return closeSheet();
-    const b = e.target.closest('[data-a]'); if (!b || locked || (!db && !['restore', 'begin', 'again', 'relink'].includes(b.dataset.a))) return;
+    const b = e.target.closest('[data-a]'); if (!b || locked || (!db && !['restore', 'begin', 'again', 'relink', 'gresume'].includes(b.dataset.a))) return;
     try { await ACT[b.dataset.a](b.dataset); } catch (x) { if (!x.user) console.error(x); toast(x.user ? x.message : 'حصلت مشكلة. جرّب تاني.'); }
   });
   document.addEventListener('submit', e => {
@@ -683,34 +757,57 @@ linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', fields: [{ k
     if (i === 'rf' || i === 'rt') { R[i === 'rf' ? 'from' : 'to'] = v; render(); }
     if (i === 'sw') commit(s => { s.settings.window = v; }); if (i === 'sd' && Number(v) >= 1 && Number(v) <= 365) commit(s => { s.settings.windowDays = Math.round(Number(v)); });
     if (i === 'th') { commit(s => { s.settings.theme = v; }); setTheme(); }
+    if (i === 'shot' && e.target.files.length) { const l = [...e.target.files]; e.target.value = ''; readShots(l); }
     if (i === 'file' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; restoreFile(f); }
   });
 
   function gate(t, b) { if (locked) return; $('#nav').innerHTML = ''; $('#view').innerHTML = `<section class="hero" style="margin-top:0"><h1>أموالي</h1><p class="sub" style="margin-top:8px">${esc(t)}</p></section>${b || ''}`; }
+  /** صفحة الترحيب لأي حد جاي من دعوة */
+  function showHello() {
+    gate(hello.from ? `${hello.from} دعاك تستخدم أموالي` : 'اتدعيت تستخدم أموالي', `<section class="sec box"><h2>أهلاً ${esc(hello.name || '')}</h2>
+      <p style="margin-top:8px">تابع حساباتك ومصاريفك وأقساطك وجمعياتك، واعرف تقدر تصرف كام لحد المرتب.</p>
+      <ul style="padding-inline-start:20px;margin:12px 0"><li>بياناتك بتتحفظ في شيت «أموالي» على Drive بتاعك إنت.</li><li>${hello.from ? esc(hello.from) + ' مش بيشوف' : 'محدش غيرك بيشوف'} بياناتك.</li><li>التطبيق بيوصل للملف ده بس، مش باقي ملفاتك.</li></ul>
+      ${GD && GD.enabled ? '' : '<p class="warn">الدخول بجوجل لسه مش متفعّل على الموقع.</p>'}<div class="act">${GD && GD.enabled ? '<button class="pri" data-a="gjoin">ادخل بجوجل</button>' : ''}${only ? '' : '<button data-a="glocal">جرّبه من غير حساب</button>'}</div>
+      <p class="mute small" style="margin-top:12px">لو فتحت اللينك من جوه واتساب أو فيسبوك والدخول ما اشتغلش، افتحه من Chrome أو Safari. <a href="privacy.html">الخصوصية</a></p></section>`);
+  }
+  const gateSay = (e, me) => ({ invite: 'الدعوة دي مش شغالة. اطلب لينك جديد من صاحب التطبيق.', email: `الدعوة مش للإيميل ${me}. ادخل بالإيميل اللي اتبعت لك مع الدعوة.`, key: 'الدعوات لسه مش متفعّلة عند صاحب التطبيق.', net: 'مقدرناش نتأكد من الدعوة. اتأكد من الإنترنت وجرّب تاني.' }[e.code] || 'مقدرناش نتأكد من الدعوة. جرّب تاني بعد شوية.');
+  /** الموقع بدعوة: اللي مش صاحبه ولا مدعو بيشوف الصفحة دي بس */
+  function showShut() {
+    const has = db && (db.txs.length || db.accounts.some(a => a.opening));
+    gate(shut === 'off' ? 'صاحب التطبيق وقف الدعوة دي.' : 'التطبيق ده بدعوة بس.', `<section class="sec box"><p>${shut === 'off' ? 'بياناتك لسه موجودة في شيت «أموالي» على Drive بتاعك، وتقدر تحفظ نسخة منها.' : 'لو عندك دعوة، افتح اللينك اللي وصلك، أو الصقه هنا.'}</p><div class="act">${shut === 'off' ? '' : '<button class="pri" data-a="invP">عندي دعوة</button>'}${has ? '<button data-a="backup">احفظ نسخة من بياناتي</button>' : ''}<button data-a="linkF">أنا صاحب التطبيق</button></div></section>`);
+  }
+  async function checkPass() {
+    let p = null; try { p = JSON.parse(ls.get(PASS)); } catch { } if (!p) return;
+    try { await Sheet.invite(p.url, p.code, GD.cfg().email); if (shut) { shut = ''; render(); } } catch (e) { if (['invite', 'email'].includes(e.code)) { shut = 'off'; closeSheet(); if (db) render(); } } // من غير نت: نسيبه يكمل
+  }
   const back2 = `<div class="act"><button class="pri" data-a="again">جرّب تاني</button><button data-a="relink">غيّر الربط</button></div>`;
   ACT.again = () => location.reload();
-  ACT.relink = async () => { if (await ask('تغيّر الربط؟', 'هنفصل الجهاز ده عن الشيت، وبعدها تربطه من الإعدادات. البيانات اللي في الشيت مش هتتأثر.', 'افصل')) { await Sheet.unlink(); location.reload(); } };
+  ACT.relink = async () => { if (await ask('تغيّر الربط؟', 'هنفصل الجهاز ده عن الشيت، وبعدها تربطه من الإعدادات. البيانات اللي في الشيت مش هتتأثر.', 'افصل')) { await Cloud.unlink(); location.reload(); } };
   ACT.begin = async () => { const b = C.blank(); await Cloud.replace(b); };
   // رابط "اربط جهاز تاني": نشيل المفتاح من شريط العنوان فوراً
-  const lm = /^#link=([\w-]+)$/.exec(location.hash); if (lm) history.replaceState(null, '', location.pathname + location.search);
+  const iv = /^#invite=([\w-]+)$/.exec(location.hash), lm = /^#link=([\w-]+)$/.exec(location.hash); if (lm || iv) history.replaceState(null, '', location.pathname + location.search);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => { });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
   if (Cloud) {
-    setTheme(); if (lk()) lockNow(); else gate('بنجيب بياناتك من الشيت...');
+    setTheme(); if (lk()) lockNow(); else gate('بنجيب بياناتك من الشيت...'); if (Cloud === GD) { GD.prepare(); if (only) { if (!ls.get(PASS)) shut = 'no'; checkPass(); } }
     Cloud.start({
       onState(st) {
         if (!st) { if (!db) gate('الشيت مربوط بس لسه فاضي.', '<div class="act"><button class="pri" data-a="begin">ابدأ</button><button data-a="restore">عندي نسخة احتياطية</button><input type="file" id="file" accept=".json,application/json" hidden></div>' + back2); return; }
         const first = !db; if (!first && JSON.stringify(st) === JSON.stringify(db)) return;
-        db = st; setTheme(); render(); if (first) remind();
+        db = st; setTheme(); render(); if (first) { remind(); entry(); }
       },
       onStatus(x) { sync = x; showSync(); },
-      onFail(m) { if (!db) gate(m, back2); else toast(m); }
+      onFail(m, k) { if (!db) gate(m, k === 'auth' ? '<div class="act"><button class="pri" data-a="gresume">كمّل بجوجل</button></div>' : back2); else toast(m); }
     });
-    if (lm) toast('الجهاز ده مربوط بالفعل.');
+    if (lm || iv) toast('الجهاز ده مربوط بالفعل.');
     return;
   }
   load(); setTheme();
   if (db.settings.lock) { setLk(db.settings.lock); commit(s => { s.settings.lock = null; }); }
-  if (lk()) lockNow(); else { render(); pull(); remind(); }
+  if (iv) { hello = C.inviteRead(iv[1]); if (hello) ls.set(GUEST, JSON.stringify(hello)); else setTimeout(() => toast('لينك الدعوة ناقص. انسخه كله من الرسالة.'), 300); }
+  else try { hello = JSON.parse(localStorage.getItem(GUEST)); } catch { }
+  if (Native) hello = null; else if (GD && hello) GD.prepare();
+  if (only) shut = 'no';
+  if (lk()) lockNow(); else { render(); pull(); remind(); entry(); }
   if (lm && window.Sheet && !Native) { const x = Sheet.decode(lm[1]); (async () => { if (!x) return toast('رابط الربط ناقص. انسخه تاني من الجهاز الأول.'); if (await ask('تربط الجهاز ده؟', 'هنربطه بالـGoogle Sheet اللي في الرابط، وبياناتك هتتحفظ فيه. وافق بس لو الرابط ده إنت اللي عملته.', 'اربط')) try { await linkTo(x); } catch (e) { toast(e.user ? e.message : 'الربط ما نجحش.'); } })(); }
 })();
