@@ -153,6 +153,12 @@
     /** المدعو بيسأل: الدعوة دي ليا وشغالة؟ */
     E.invite = (url, code, email) => call({ url, key: '' }, { op: 'invite', code, email });
     E.code = () => { const c = E.cfg(); return c && btoa(JSON.stringify([c.url, c.key])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+    /** لينك الربط من أي نص اتلصق: كامل، أو الكود لوحده، أو وسط رسالة، أو مقطوع على سطور */
+    E.find = v => {
+      const t = String(v || '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/%23/g, '#').replace(/%3D/gi, '=');
+      for (const s of [t, t.replace(/\s+/g, '')]) for (const m of [(/link=([\w-]+)/.exec(s) || [])[1], ...(s.match(/[\w-]{80,}/g) || [])]) { const c = m && E.decode(m); if (c) return c; }
+      return null;
+    };
     E.decode = s => { try { const [url, key] = JSON.parse(atob(s.replace(/-/g, '+').replace(/_/g, '/'))), c = { url, key }; return okCfg(c) ? c : null; } catch { return null; } };
     return E;
   }

@@ -226,6 +226,12 @@
   const inviteBox = () => `<section class="box"><h2>ادعُ حد يستخدم التطبيق</h2><p class="mute small">كل واحد بياناته على Drive بتاعه هو. مش هتشوف بياناته، ومش هيشوف بياناتك.</p>${CF.googleClientId ? `<div class="act"><button class="pri" data-a="invF">اعمل دعوة</button></div>` : '<p class="warn small" style="margin-top:8px">ناقص إعداد الدخول بجوجل مرة واحدة. الخطوات في README.</p>'}${db.invites.length ? `<ul class="list" style="margin-top:14px">${db.invites.slice().reverse().map(i => `<li><div class="t"><b>${esc(i.name)}</b><small><bdi>${esc(i.email)}</bdi></small><small>${i.off ? '<span class="bad">موقوف</span>' : joined && joined[i.id] ? '<span class="ok">دخل</span>' : 'لسه ما دخلش'}، ${D(i.date)}</small></div><button data-a="invV" data-id="${i.id}">اللينك</button><button class="${i.off ? '' : 'del'}" data-a="invO" data-id="${i.id}">${i.off ? 'شغّله' : 'وقّفه'}</button></li>`).join('')}</ul>` : ''}</section>`;
   const site = () => Native && CF.site ? CF.site : location.origin + location.pathname.replace(/index\.html$/, '');
   const inviteUrl = i => site() + '#invite=' + C.inviteCode(i.name, db.settings.myName, Sheet.cfg().url, i.code);
+  /** لينك دعوة اتحط مكان لينك الربط: الدعوة محتاجة دخول بجوجل، وده بيشتغل من المتصفح بس */
+  function asInvite(v) {
+    const t = String(v || '').replace(/%23/g, '#').replace(/\s+/g, ' '), k = [(/invite=([\w-]+)/.exec(t) || [])[1], ...(t.match(/[\w-]{80,}/g) || [])].find(x => x && C.inviteRead(x)); if (!k) return false;
+    open('ده لينك دعوة', `<p>الدعوة بتشتغل من المتصفح، مش من هنا. افتحها في Chrome وادخل بجوجل بالإيميل اللي اتبعتت له، وبعدها تقدر تثبّت أموالي من Chrome.</p><p class="mute small" style="margin-top:10px">لو إنت صاحب التطبيق وعايز بياناتك هنا، هات لينك «اربط جهاز تاني» من إعدادات الجهاز المربوط.</p><div class="act"><a class="btn pri" href="${esc(site() + '#invite=' + k)}" target="_blank" rel="noopener noreferrer">افتح الدعوة في المتصفح</a><button data-a="close">إلغاء</button></div>`);
+    return true;
+  }
   const inviteText = i => `أهلاً ${i.name}، ده تطبيق أموالي لمتابعة المصاريف والأقساط والجمعيات.\nافتح اللينك وادخل بجوجل بالإيميل ${i.email}، وبياناتك هتتحفظ على Drive بتاعك إنت بس. اللينك ليك لوحدك:\n${inviteUrl(i)}`;
   const F = { q: '', m: '', a: '', t: '' }, R = { from: T().slice(0, 7) + '-01', to: T() };
   const sorted = () => db.txs.slice().sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
@@ -660,7 +666,7 @@
       toast('بنجهز ملفك على Drive...'); const c = await GD.openFile(); if (ps) ls.set(PASS, JSON.stringify(ps)); await linkTo(c, GD); } catch (e) { if (e.user) throw e; if (!e.code) console.error(e); C.fail(GD.say(e)); } },
     gresume: async () => { try { await GD.resume(); if (sync === 'saved') toast('كله متزامن'); } catch (e) { if (!e.code) console.error(e); C.fail(GD.say(e)); } },
     glocal: () => { try { localStorage.removeItem(GUEST); } catch { } hello = null; render(); },
-    linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', top: '<p class="mute" style="margin-bottom:12px">الأسهل: من جهاز مربوط، افتح الإعدادات، ودوس «اربط جهاز تاني»، والصق اللينك في الخانة الأولى بس.</p>', fields: [{ k: 'url', label: 'لينك الربط أو رابط Web app', req: 1, full: 1 }, { k: 'key', label: 'مفتاح الربط', full: 1, hint: 'لو حطيت رابط Web app. المفتاح من صفحة «الربط» في الشيت', show: v => !/#link=/.test(v.url) }], save: v => { const m = /#link=([\w-]+)/.exec(v.url), x = m ? Sheet.decode(m[1]) || {} : { url: v.url, key: v.key }; if (!Sheet.valid(x)) C.fail(m ? 'لينك الربط ناقص. انسخه كله تاني.' : 'راجع الرابط والمفتاح. الرابط بيبدأ بـ https://script.google.com وآخره /exec.'); return linkTo(x); } }),
+    linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', top: '<p class="mute" style="margin-bottom:12px">الأسهل: من جهاز مربوط، افتح الإعدادات، ودوس «اربط جهاز تاني»، والصق اللينك في الخانة الأولى بس.</p>', fields: [{ k: 'url', label: 'لينك الربط أو رابط Web app', req: 1, full: 1 }, { k: 'key', label: 'مفتاح الربط', full: 1, hint: 'لو حطيت رابط Web app. المفتاح من صفحة «الربط» في الشيت', show: v => !Sheet.find(v.url) && !/link=/.test(v.url) }], save: v => { if (asInvite(v.url)) return false; const x = Sheet.find(v.url) || { url: v.url, key: v.key }; if (!Sheet.valid(x)) C.fail(/^https:\/\/script\.google\.com/.test(v.url) ? 'راجع الرابط والمفتاح. الرابط آخره /exec، والمفتاح من صفحة «الربط» في الشيت.' : 'اللينك ناقص من أوله أو آخره. من الجهاز المربوط دوس زرار «انسخ الرابط»، والصقه هنا كله.'); return linkTo(x); } }),
     devLink: () => { const u = site() + '#link=' + Cloud.code(); open('اربط جهاز تاني', `<p>افتح الرابط ده على الجهاز التاني مرة واحدة، وهيتربط لوحده.</p><p class="note">الرابط فيه مفتاح بياناتك. ابعته لنفسك بس، وامسح الرسالة بعدها.</p><textarea id="cp" readonly style="margin-top:12px;direction:ltr">${esc(u)}</textarea><div class="act"><button class="pri" data-a="copy">انسخ الرابط</button></div>`); },
     syncNow: async () => { if (sync === 'auth') return ACT.gresume(); await Cloud.sync(); if (sync === 'auth') return showSync(); render(); toast(sync === 'saved' ? 'كله متزامن' : 'المزامنة ما كملتش. اتأكد من الإنترنت.'); },
     unlink: async () => {
@@ -792,9 +798,10 @@
   window.onNativeShare = (kind, v) => {
     if (locked || !db) { later = [kind, v]; return; }
     if (kind === 'page') return go(v);
+    if ((kind === 'text' || kind === 'link') && asInvite(v)) return;
     if (kind === 'text') { go('msg'); const r = addRaw([v], 'android'); return toast(r.blocked ? 'الرسالة فيها كود تأكيد أو رقم سري، فما اتخزنتش.' : r.dup ? 'الرسالة دي موجودة قبل كده.' : 'اتقرت. راجعها وسجّلها.'); }
     if (kind === 'open') return openAlert(v);
-    if (kind === 'link') { const m = /#link=([\w-]+)/.exec(v), x = m && Sheet.decode(m[1]); if (!x) return toast('رابط الربط ناقص. انسخه كله.'); if (Cloud) return toast('الجهاز ده مربوط بالفعل.'); return pair(x); }
+    if (kind === 'link') { const x = Sheet.find(v); if (!x) return toast('رابط الربط ناقص. انسخه كله.'); if (Cloud) return toast('الجهاز ده مربوط بالفعل.'); return pair(x); }
     if (kind === 'image') { const b = atob(v), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); go('msg'); readShots([new Blob([a])]); }
   };
   let later = null; const flush = () => { if (later && db && !locked) { const l = later; later = null; window.onNativeShare(...l); } };
