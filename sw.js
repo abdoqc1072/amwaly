@@ -1,6 +1,6 @@
 // الشبكة أولاً عشان التحديثات توصل، والنسخة المحفوظة لما مفيش نت
-const CACHE = 'amwaly-v12';
-const FILES = ['./', './index.html', './style.css', './core.js', './sheet.js', './config.js', './google.js', './ocr.js', './excel.js', './privacy.html', './app.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png',
+const CACHE = 'amwaly-v13';
+const FILES = ['./', './index.html', './style.css', './core.js', './sheet.js', './config.js', './google.js', './users.js', './ocr.js', './excel.js', './privacy.html', './app.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/logo.png',
   ...['ibm-plex-sans-arabic-arabic-400', 'ibm-plex-sans-arabic-arabic-600', 'ibm-plex-sans-arabic-latin-400', 'ibm-plex-sans-arabic-latin-600'].map(f => './fonts/' + f + '-normal.woff2')];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE && !['amwaly-share', 'amwaly-ocr-1'].includes(x)).map(x => caches.delete(x)))).then(() => self.clients.claim())));

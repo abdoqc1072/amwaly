@@ -1,7 +1,7 @@
 /* واجهة التطبيق. كل الحسابات في core.js، والملف ده بيعرض وبيستقبل بس. */
 (() => {
   'use strict';
-  const C = Core, KEY = 'myFinanceDB_v3', OLD = 'myFinanceDB', Native = window.Native || null, GD = !Native && window.Drive || null, Cloud = window.Sheet && Sheet.on ? Sheet : GD && GD.on ? GD : null, GUEST = 'amwaly_guest', PASS = 'amwaly_pass', CF = window.AMWALY || {}, web = location.protocol.startsWith('http'), only = !!CF.inviteOnly && !Native && web, LOCK = 'amwaly_lock';
+  const C = Core, KEY = 'myFinanceDB_v3', OLD = 'myFinanceDB', Native = window.Native || null, GD = !Native && window.Drive || null, US = window.Users || null, Cloud = window.Sheet && Sheet.on ? Sheet : US && US.on ? US : GD && GD.on ? GD : null, GUEST = 'amwaly_guest', PASS = 'amwaly_pass', CF = window.AMWALY || {}, web = location.protocol.startsWith('http'), only = !!CF.inviteOnly && !Native && web, LOCK = 'amwaly_lock', BIO = 'amwaly_bio', PHONE = 'amwaly_phone', FRESH = 'amwaly_in';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -55,6 +55,7 @@
     acc: 'M3 7h18v12H3zM3 11h18M7 15h4', inc: 'M12 4v12M7 11l5 5 5-5M5 20h14', msg: 'M4 5h16v11H9l-5 4z', rep: 'M5 20V11M12 20V5M19 20v-6', set: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 4.5v5M7 14.5v5', mic: 'M9 4h6v9H9zM5 11c0 4 3 6 7 6s7-2 7-6M12 17v4', x: 'M6 6l12 12M18 6 6 18'
   };
   Object.assign(IC, { wallet: 'M4 7h15v12H4zM4 7l11-3v3M15 13h4', warn: 'M12 4 2.5 20h19zM12 10v5M12 17.5v.1', cash: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 12h.1M18 12h.1', bank: 'M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18', phone: 'M7 3h10v18H7zM11 18h2' });
+  IC.finger = 'M12 11v3c0 2.5-.6 4.6-1.8 6.5M8.5 19c.9-1.6 1.3-3.300 1.300-5v-3a2.200 2.200 0 0 1 4.400 0v2.500c0 2-.3 3.800-1 5.500M6 16.500c.4-1.200.6-2.500.6-4V11a5.400 5.400 0 0 1 10.800 0v2c0 1.700-.1 3.200-.5 4.700M4.500 8A8.300 8.300 0 0 1 12 3.300 8.300 8.300 0 0 1 19.500 8';
   const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
   const PAGES = [['home', 'الرئيسية', 'home', 1], ['tx', 'الحركات', 'tx', 1], ['due', 'التزاماتي', 'due', 1], ['acc', 'حساباتي', 'acc'], ['inc', 'الدخل والمرتب', 'inc'], ['msg', 'رسائل البنك', 'msg'], ['rep', 'التقارير', 'rep'], ['set', 'الإعدادات', 'set']];
   const waiting = () => db.messages.filter(m => ['pending', 'fix'].includes(m.status)).length;
@@ -72,7 +73,7 @@
     // نحافظ على اللي بيتكتب لو الشاشة اترسمت تاني (مثلاً وصل تعديل من جهاز تاني)
     const keep = ['q', 'raw'].map(i => [i, ($('#' + i) || {}).value]), foc = document.activeElement && ['q', 'raw', 'fq'].includes(document.activeElement.id) ? document.activeElement : null, fid = foc && foc.id, pos = foc && foc.selectionStart;
     const w = waiting(), bd = w ? `<i class="badge" style="font-style:normal">${w}</i>` : '';
-    $('#nav').innerHTML = `<b class="logo">أموالي</b>` + PAGES.map(([id, n, i, nar], k) =>
+    $('#nav').innerHTML = `<b class="logo"><img src="icons/logo.png" alt="" width="34" height="34">أموالي</b>` + PAGES.map(([id, n, i, nar], k) =>
       (k === 2 ? `<button class="add" data-a="new" aria-label="إضافة">${ic('plus')}<span>إضافة</span></button>` : '') +
       `<button class="${nar ? '' : 'wide'}" data-a="go" data-p="${id}" ${page === id ? 'aria-current="page"' : ''}>${ic(i)}${n}${id === 'msg' ? bd : ''}</button>`).join('') +
       `<button class="narrow" data-a="more" ${['acc', 'inc', 'msg', 'rep', 'set'].includes(page) ? 'aria-current="page"' : ''}>${ic('more')}المزيد${bd}</button>`;
@@ -83,8 +84,8 @@
     if (Cloud) showSync();
   }
   let sync = 'saved', hello = null, shut = '', joined = null;
-  function showSync() { const e = $('#sync'); if (!e) return; const t = { saved: '', saving: '', offline: 'مش واصلين للشيت. تعديلاتك محفوظة على الجهاز ده وهتتبعت أول ما الاتصال يرجع.', stale: 'مش واصلين للشيت دلوقتي، ممكن اللي قدامك يكون قديم.', key: 'مفتاح الشيت اتغيّر، والمزامنة واقفة. اربط تاني من الإعدادات.', broken: 'فيه مشكلة في صفحة _data، والمزامنة واقفة.', auth: 'الدخول بجوجل خلص وقته. تعديلاتك محفوظة على الجهاز لحد ما تكمّل.', gone: 'مش لاقيين شيت «أموالي» على Drive. لو مسحته، رجّعه من سلة المهملات وحدّث الصفحة.' }[sync]; e.textContent = t; e.hidden = !t; if (sync === 'auth') e.insertAdjacentHTML('beforeend', ' <button data-a="gresume">كمّل بجوجل</button>'); }
-  function go(p, t) { page = p; if (p === 'set' && Cloud && Cloud === Sheet && db.invites.length) Sheet.joined().then(j => { if (JSON.stringify(j) !== JSON.stringify(joined)) { joined = j; if (page === 'set' && !sheet.open) render(); } }).catch(() => { }); if (t) tab = t; else if (p === 'due') tab = 'all'; closeSheet(); render(); scrollTo(0, 0); $('#view').focus({ preventScroll: true }); }
+  function showSync() { const e = $('#sync'); if (!e) return; const t = { saved: '', saving: '', offline: 'مش واصلين للشيت. تعديلاتك محفوظة على الجهاز ده وهتتبعت أول ما الاتصال يرجع.', stale: 'مش واصلين للشيت دلوقتي، ممكن اللي قدامك يكون قديم.', key: 'مفتاح الشيت اتغيّر، والمزامنة واقفة. اربط تاني من الإعدادات.', broken: 'فيه مشكلة في صفحة _data، والمزامنة واقفة.', auth: 'الدخول بجوجل خلص وقته. تعديلاتك محفوظة على الجهاز لحد ما تكمّل.', gone: 'مش لاقيين شيت «أموالي» على Drive. لو مسحته، رجّعه من سلة المهملات وحدّث الصفحة.' }[sync]; const t2 = Cloud !== US ? t : sync === 'auth' ? 'محتاج تدخل تاني بالباسورد. تعديلاتك محفوظة على الجهاز.' : sync === 'gone' ? 'صاحب التطبيق وقف الحساب ده.' : sync === 'broken' ? 'فيه مشكلة في بياناتك المحفوظة، والمزامنة واقفة.' : t && t.replace('مش واصلين للشيت', 'مفيش اتصال'); e.textContent = t2; e.hidden = !t2; if (sync === 'auth') e.insertAdjacentHTML('beforeend', Cloud === US ? ' <button data-a="urelog">ادخل</button>' : ' <button data-a="gresume">كمّل بجوجل</button>'); }
+  function go(p, t) { page = p; if (p === 'set' && Cloud && Cloud === Sheet) loadUsers(); if (p === 'set' && Cloud && Cloud === Sheet && db.invites.length) Sheet.joined().then(j => { if (JSON.stringify(j) !== JSON.stringify(joined)) { joined = j; if (page === 'set' && !sheet.open) render(); } }).catch(() => { }); if (t) tab = t; else if (p === 'due') tab = 'all'; closeSheet(); render(); scrollTo(0, 0); $('#view').focus({ preventScroll: true }); }
 
   /* ---------- الصفحات ---------- */
   function dueRow(o) {
@@ -221,10 +222,10 @@
       ${alertBox()}
       ${yearBox()}
       ${!window.Sheet ? '' : syncBox()}
-      ${Cloud && Cloud === Sheet ? inviteBox() : ''}
+      ${Cloud && Cloud === Sheet ? usersBox() + `<details class="box" ${db.invites.length ? 'open' : ''}><summary>دعوة بحساب جوجل (الطريقة القديمة)</summary>${inviteBox()}</details>` : ''}
       ${web && !Native && !standalone() ? `<section class="box"><h2>تثبيت التطبيق</h2><p class="mute small">يفتح من أيقونة على جهازك، ويشتغل من غير نت. على أندرويد تقدر كمان تشارك الاسكرين شوت معاه على طول.</p><div class="act"><button class="pri" data-a="install">ثبّت التطبيق</button></div></section>` : ''}
-      <section class="box"><h2>نسخة احتياطية</h2><p class="mute small">${Cloud ? 'بياناتك في Google Sheet بتاعك، ومنها نسخة على الجهاز ده. خد نسخة احتياطية برضه كل فترة.' : 'بياناتك على الجهاز ده بس. لو مسحت بيانات المتصفح أو ضاع الجهاز، النسخة دي هي اللي هترجعها.'} الملف مش متشفر، فاحفظه في مكان آمن.</p><p class="small">${s.lastBackup ? 'آخر نسخة: ' + D(s.lastBackup) : 'لسه ما أخدتش نسخة.'}</p><div class="act"><button class="pri" data-a="backup">احفظ نسخة</button><button data-a="restore">استرجع نسخة</button><input type="file" id="file" accept=".json,application/json" hidden></div></section>
-      <section class="box"><h2>قفل التطبيق</h2><p class="mute small">رقم سري يمنع حد يفتح التطبيق على جهازك. القفل بيخفي الشاشة وما بيشفرش البيانات.</p><div class="act"><button data-a="lockF">${lk() ? 'غيّر الرقم السري' : 'فعّل القفل'}</button>${lk() ? '<button class="del" data-a="lockOff">إلغاء القفل</button>' : ''}</div></section>
+      <section class="box"><h2>نسخة احتياطية</h2><p class="mute small">${Cloud === US ? 'بياناتك محفوظة أونلاين متشفرة، ومنها نسخة على الجهاز ده. خد نسخة احتياطية برضه كل فترة.' : Cloud ? 'بياناتك في Google Sheet بتاعك، ومنها نسخة على الجهاز ده. خد نسخة احتياطية برضه كل فترة.' : 'بياناتك على الجهاز ده بس. لو مسحت بيانات المتصفح أو ضاع الجهاز، النسخة دي هي اللي هترجعها.'} الملف مش متشفر، فاحفظه في مكان آمن.</p><p class="small">${s.lastBackup ? 'آخر نسخة: ' + D(s.lastBackup) : 'لسه ما أخدتش نسخة.'}</p><div class="act"><button class="pri" data-a="backup">احفظ نسخة</button><button data-a="restore">استرجع نسخة</button><input type="file" id="file" accept=".json,application/json" hidden></div></section>
+      ${lockBox()}
       <section class="box"><header><h2>تذكيرات</h2><button data-a="remF">أضف تذكير</button></header>${db.reminders.filter(r => !r.done).map(r => `<div class="cat"><div><span>${esc(r.title)}</span><span class="mute">${when(r.date)}</span></div></div>`).join('') || '<p class="mute small">مفيش تذكيرات.</p>'}</section>
       <section class="box"><header><h2>أنواع المصروف والدخل</h2><button data-a="catF">أضف نوع</button></header><div class="row" style="margin-top:12px">${db.categories.filter(x => !x.archived).map(x => `<button data-a="catF" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div></section>
       <section class="box"><h2>المظهر</h2><div class="filters" style="margin-top:8px"><select id="th" aria-label="المظهر">${[['auto', 'غامق'], ['light', 'فاتح'], ['device', 'زي الجهاز']].map(([v, n]) => `<option value="${v}" ${(s.theme === 'dark' ? 'auto' : s.theme) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></section>
@@ -251,10 +252,43 @@
   function syncBox() {
     const st = Cloud && `<p class="mute small">${Cloud.last ? 'آخر مزامنة ' + new Date(Cloud.last).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' }) : 'لسه ما زامناش'}${Cloud.pending() ? '، وفيه تعديلات مستنية' : ''}</p>`;
     if (!Cloud) return `<section class="box"><h2>المزامنة بين أجهزتك</h2><p class="mute small">بياناتك دلوقتي على الجهاز ده بس.</p>${GD && GD.enabled ? `<p class="mute small" style="margin-top:8px">ادخل بجوجل، وهنعمل لك شيت اسمه «أموالي» على Drive بتاعك.</p>` : ''}<div class="act">${GD && GD.enabled ? '<button class="pri" data-a="gjoin">ادخل بجوجل</button>' : ''}<button data-a="linkF">اربط شيت بمفتاح</button></div></section>`;
+    if (Cloud === US) { const u = US.cfg(); return `<section class="box"><h2>حسابي</h2><p class="small">${esc(u.name)}، <bdi>${esc(nice(u.phone))}</bdi></p>${st}<p class="mute small">بياناتك بتتشفر على جهازك قبل ما تتحفظ، ومحدش يقدر يقراها غيرك.</p><div class="act"><button class="pri" data-a="syncNow">زامن دلوقتي</button><button data-a="passF">غيّر الباسورد</button><button data-a="codeF">كود استرجاع جديد</button><button class="del" data-a="unlink">سجّل خروج</button></div></section>`; }
     if (Cloud === GD) return `<section class="box"><h2>حساب جوجل</h2><p class="small"><bdi>${esc(GD.cfg().email)}</bdi></p>${st}<p class="mute small">بياناتك في شيت «أموالي» على Drive بتاعك. على أي جهاز تاني افتح نفس الموقع وادخل بنفس الأكونت.</p><div class="act"><button class="pri" data-a="syncNow">زامن دلوقتي</button><a class="btn" href="https://docs.google.com/spreadsheets/d/${esc(GD.cfg().file)}/edit" target="_blank" rel="noopener noreferrer">افتح الشيت</a><button class="del" data-a="unlink">سجّل خروج</button></div></section>`;
     return `<section class="box"><h2>Google Sheet</h2>${st}<div class="act"><button class="pri" data-a="devLink">اربط جهاز تاني</button><button data-a="syncNow">زامن دلوقتي</button><button class="del" data-a="unlink">افصل الشيت</button></div></section>`;
   }
-  const inviteBox = () => `<section class="box"><h2>ادعُ حد يستخدم التطبيق</h2><p class="mute small">كل واحد بياناته على Drive بتاعه هو. مش هتشوف بياناته، ومش هيشوف بياناتك.</p>${CF.googleClientId ? `<div class="act"><button class="pri" data-a="invF">اعمل دعوة</button></div>` : '<p class="warn small" style="margin-top:8px">ناقص إعداد الدخول بجوجل مرة واحدة. الخطوات في README.</p>'}${db.invites.length ? `<ul class="list" style="margin-top:14px">${db.invites.slice().reverse().map(i => `<li><div class="t"><b>${esc(i.name)}</b><small><bdi>${esc(i.email)}</bdi></small><small>${i.off ? '<span class="bad">موقوف</span>' : joined && joined[i.id] ? '<span class="ok">دخل</span>' : 'لسه ما دخلش'}، ${D(i.date)}</small></div><button data-a="invV" data-id="${i.id}">اللينك</button><button class="${i.off ? '' : 'del'}" data-a="invO" data-id="${i.id}">${i.off ? 'شغّله' : 'وقّفه'}</button></li>`).join('')}</ul>` : ''}</section>`;
+  const nice = p => /^20(1\d{9})$/.test(p) ? '0' + p.slice(2) : '+' + p;
+  /* المستخدمين: الأدمن بيضيف الرقم، وصاحبه يعمل الباسورد بنفسه */
+  let people = null, peopleErr = '';
+  async function loadUsers() {
+    try { people = (await Sheet.admin('users')).users; peopleErr = ''; } catch (e) { peopleErr = e.code === 'bad' ? 'old' : 'net'; }
+    if (page === 'set' && !sheet.open && !locked && db) render();
+  }
+  const usersBox = () => `<section class="box"><header><div><h2>المستخدمين</h2><p class="mute small">ضيف رقم الموبايل، وصاحبه يدخل بيه ويعمل باسورد لنفسه. بياناته متشفرة ومش هتقدر تشوفها.</p></div>${peopleErr === 'old' ? '' : '<button class="pri" data-a="userF">أضف مستخدم</button>'}</header>
+    ${peopleErr === 'old' ? '<p class="warn small" style="margin-top:10px">محتاج تحدّث سكريبت الشيت الأول، والخطوات في README.</p>' : peopleErr ? '<p class="warn small" style="margin-top:10px">مقدرناش نجيب القايمة. اتأكد من الإنترنت.</p>' : ''}
+    ${people && people.length ? `<ul class="list" style="margin-top:14px">${people.map(u => `<li><div class="t"><b>${esc(u.name)}</b><small><bdi>${esc(nice(u.phone))}</bdi></small><span class="chip ${u.off ? 'bad' : u.joined ? 'good' : u.late ? 'warn' : ''}">${u.off ? 'موقوف' : u.joined ? 'شغال' + (u.seen ? '، آخر دخول ' + D(u.seen) : '') : u.late ? 'المدة خلصت، ضيفه تاني' : 'لسه ما عملش باسورد'}</span></div><button data-a="userV" data-p="${esc(u.phone)}">إدارة</button></li>`).join('')}</ul>` : people ? '<p class="mute small" style="margin-top:10px">لسه ما ضفتش حد.</p>' : ''}</section>`;
+  const userText = u => `أهلاً ${u.name}، ده تطبيق أموالي لمتابعة المصاريف والأقساط والجمعيات.\nافتح اللينك، وادخل برقمك ${nice(u.phone)}، واعمل باسورد ليك. لازم تعمله خلال أسبوع:\n${site()}#phone=${u.phone}`;
+  /* البصمة: بتفتح القفل على الجهاز ده بس */
+  let bioOk = false;
+  const bioOn = () => !!ls.get(BIO), rnd = n => crypto.getRandomValues(new Uint8Array(n)), toB = b => btoa(String.fromCharCode(...new Uint8Array(b))), unB = t => Uint8Array.from(atob(t), x => x.charCodeAt(0));
+  async function bioCan() { try { return Native ? !!Native.bioState && Native.bioState() === 'on' : web && !!window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; } }
+  const bioNative = () => new Promise(res => { window.onBio = v => { window.onBio = null; res(!!v); }; Native.bioAsk(); });
+  async function bioSet() {
+    if (Native) { if (!await bioNative()) return false; ls.set(BIO, 'native'); return true; }
+    try {
+      const c = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'أموالي' }, user: { id: rnd(16), name: 'amwaly', displayName: 'أموالي' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000 } });
+      ls.set(BIO, toB(c.rawId)); return true;
+    } catch { return false; }
+  }
+  async function bioAsk() {
+    if (ls.get(BIO) === 'native') return !!Native && !!Native.bioAsk && bioNative();
+    try {
+      const ch = rnd(32), c = await navigator.credentials.get({ publicKey: { challenge: ch, allowCredentials: [{ type: 'public-key', id: unB(ls.get(BIO)), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+      const got = JSON.parse(new TextDecoder().decode(c.response.clientDataJSON)).challenge, want = toB(ch).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return got === want && (new Uint8Array(c.response.authenticatorData)[32] & 4) !== 0; // الموبايل أكد البصمة فعلاً
+    } catch { return false; }
+  }
+  const lockBox = () => `<section class="box"><h2>${Cloud === US && US ? 'الدخول بالبصمة' : 'قفل التطبيق'}</h2><p class="mute small">${Cloud === US && US ? 'كل ما تفتح التطبيق بيطلب الباسورد. لو فعّلت البصمة، هتفتح بيها على الجهاز ده.' : 'رقم سري أو بصمة عشان محدش يفتح التطبيق على جهازك.'} القفل بيخفي الشاشة، وما بيشفرش النسخة اللي على الجهاز.</p><div class="act">${bioOn() ? '<button class="del" data-a="bioOff">الغِ البصمة</button>' : bioOk ? '<button class="pri" data-a="bioF">فعّل البصمة</button>' : ''}${Cloud === US && US ? '' : `<button data-a="lockF">${lk() ? 'غيّر الرقم السري' : 'اعمل رقم سري'}</button>${lk() ? '<button class="del" data-a="lockOff">الغِ القفل</button>' : ''}`}</div>${bioOn() || bioOk ? '' : '<p class="mute small" style="margin-top:8px">البصمة مش متاحة هنا. اتأكد إنك مسجّل بصمة في إعدادات الموبايل.</p>'}</section>`;
+  const inviteBox = () => `<section style="margin-top:8px"><h2>ادعُ بحساب جوجل</h2><p class="mute small">كل واحد بياناته على Drive بتاعه هو. مش هتشوف بياناته، ومش هيشوف بياناتك.</p>${CF.googleClientId ? `<div class="act"><button class="pri" data-a="invF">اعمل دعوة</button></div>` : '<p class="warn small" style="margin-top:8px">ناقص إعداد الدخول بجوجل مرة واحدة. الخطوات في README.</p>'}${db.invites.length ? `<ul class="list" style="margin-top:14px">${db.invites.slice().reverse().map(i => `<li><div class="t"><b>${esc(i.name)}</b><small><bdi>${esc(i.email)}</bdi></small><small>${i.off ? '<span class="bad">موقوف</span>' : joined && joined[i.id] ? '<span class="ok">دخل</span>' : 'لسه ما دخلش'}، ${D(i.date)}</small></div><button data-a="invV" data-id="${i.id}">اللينك</button><button class="${i.off ? '' : 'del'}" data-a="invO" data-id="${i.id}">${i.off ? 'شغّله' : 'وقّفه'}</button></li>`).join('')}</ul>` : ''}</section>`;
   const site = () => Native && CF.site ? CF.site : location.origin + location.pathname.replace(/index\.html$/, '');
   const inviteUrl = i => site() + '#invite=' + C.inviteCode(i.name, db.settings.myName, Sheet.cfg().url, i.code);
   /** لينك دعوة اتحط مكان لينك الربط: الدعوة محتاجة دخول بجوجل، وده بيشتغل من المتصفح بس */
@@ -479,6 +513,35 @@
   const g = (key, id) => db[key].find(x => x.id === id);
 
   const ACT = {
+    /* المستخدمين */
+    userF: () => form({ title: 'أضف مستخدم', ok: 'ضيفه', fields: [{ k: 'name', label: 'اسمه', req: 1, full: 1, len: 40 }, { k: 'phone', label: 'رقم الموبايل', t: 'tel', req: 1, full: 1, ph: '01012345678', hint: 'هيدخل بنفس الرقم ده' }],
+      save: async v => { const phone = C.phone(v.phone); if (!phone) C.fail('الرقم مش صحيح. مثال: 01012345678'); await admin('userAdd', { phone, name: v.name }); ACT.userV({ p: phone }); return false; } }),
+    userV: d => {
+      const u = people.find(x => x.phone === d.p), t = userText(u);
+      open(esc(u.name), `${u.joined || u.off ? '' : `<p style="margin-bottom:10px">ابعت له الرسالة دي. أول ما يفتحها هيعمل الباسورد بتاعه.</p><textarea id="cp" readonly style="min-height:150px">${esc(t)}</textarea><div class="act"><a class="btn pri" target="_blank" rel="noopener noreferrer" href="https://wa.me/${encodeURIComponent(u.phone)}?text=${encodeURIComponent(t)}">ابعت على واتساب</a><button data-a="copy">انسخ الرسالة</button></div>`}
+        <ul class="list" style="margin-top:18px">${u.late ? `<li><div class="t"><b>افتح له أسبوع كمان</b><small>المدة خلصت قبل ما يعمل باسورد</small></div><button data-a="userAgain" data-p="${u.phone}">افتح</button></li>` : ''}
+        <li><div class="t"><b>${u.off ? 'رجّع الحساب' : 'وقّف الحساب'}</b><small>${u.off ? 'هيقدر يدخل تاني ببياناته' : 'مش هيقدر يدخل، وبياناته هتفضل'}</small></div><button data-a="userOff" data-p="${u.phone}">${u.off ? 'رجّعه' : 'وقّفه'}</button></li>
+        ${u.joined ? `<li><div class="t"><b>صفّر الحساب</b><small>لو نسي الباسورد وكود الاسترجاع. بياناته بتتمسح</small></div><button class="del" data-a="userReset" data-p="${u.phone}">صفّره</button></li>` : ''}
+        <li><div class="t"><b>احذف المستخدم</b></div><button class="del" data-a="userDel" data-p="${u.phone}">احذف</button></li></ul>`);
+    },
+    userAgain: async d => { await admin('userAdd', { phone: d.p, name: people.find(x => x.phone === d.p).name }); ACT.userV(d); },
+    userOff: async d => { const u = people.find(x => x.phone === d.p); await admin('userOff', { phone: d.p, off: !u.off }); closeSheet(); render(); toast(u.off ? 'الحساب رجع' : 'الحساب وقف'); },
+    userReset: async d => { const u = people.find(x => x.phone === d.p); if (!await ask('تصفّر الحساب؟', `كل بيانات ${esc(u.name)} هتتمسح نهائياً، وهيعمل باسورد جديد من الأول. لو معاه كود الاسترجاع، يقدر يرجع الباسورد بنفسه من غير ما يخسر حاجة.`, 'امسح وصفّر', true)) return; await admin('userReset', { phone: d.p }); ACT.userV(d); },
+    userDel: async d => { const u = people.find(x => x.phone === d.p); if (!await ask('تحذف المستخدم؟', `${esc(u.name)} مش هيقدر يدخل، وكل بياناته هتتمسح نهائياً.`, 'احذفه', true)) return; await admin('userDel', { phone: d.p }); closeSheet(); render(); toast('اتحذف'); },
+    /* حساب المستخدم */
+    passF: () => form({ title: 'غيّر الباسورد', top: '<p class="mute" style="margin-bottom:12px">أجهزتك التانية هتطلب الباسورد الجديد.</p>', fields: [{ k: 'o', label: 'الباسورد الحالي', t: 'password', req: 1, full: 1 }, { k: 'a', label: 'الباسورد الجديد', t: 'password', req: 1 }, { k: 'b', label: 'اكتبه تاني', t: 'password', req: 1 }], save: async v => { if (v.a !== v.b) C.fail('الباسوردين مش زي بعض.'); const w = US.strong(v.a, US.cfg().phone); if (w) C.fail(w); await us(() => US.change(v.o, v.a), 'الباسورد الحالي '); return 'الباسورد اتغيّر'; } }),
+    codeF: () => form({ title: 'كود استرجاع جديد', ok: 'اعمل كود', top: '<p class="mute" style="margin-bottom:12px">الكود القديم هيبطل. الكود ده بيرجعك لو نسيت الباسورد.</p>', fields: [{ k: 'o', label: 'الباسورد', t: 'password', req: 1, full: 1 }], save: async v => { const code = await us(() => US.recode(v.o), 'الباسورد '); open('كود الاسترجاع', codeView(code) + '<div class="act"><button class="pri" data-a="close">حفظته</button></div>'); return false; } }),
+    urelog: () => form({ title: 'ادخل تاني', ok: 'ادخل', fields: [{ k: 'p', label: 'الباسورد', t: 'password', req: 1, full: 1 }], save: async v => { const c = US.cfg(), n = await us(async () => US.login(c.phone, v.p, (await US.begin(c.phone)).salt), 'الباسورد '); if (n.id !== c.id) C.fail('الحساب ده اتصفّر من صاحب التطبيق. سجّل خروج وادخل من جديد.'); US.keep(n); inNow(); return false; } }),
+    lstep: d => { login = { ...login, step: d.s, err: '' }; render(); },
+    lown: () => ACT.linkF(),
+    leye: () => { document.querySelectorAll('#lf .pw').forEach(e => { e.type = e.type === 'password' ? 'text' : 'password'; }); },
+    lbio: async () => { if (await bioSet()) { toast('البصمة اشتغلت'); inNow(); } else toast('البصمة ما اتسجلتش. جرّب تاني، أو كمّل من غيرها.'); },
+    lskip: () => { ls.set('amwaly_nobio', '1'); inNow(); }, lgo: () => login.linked ? afterLogin() : ACT.lstep({ s: 'pass' }),
+    bioF: async () => {
+      if (Cloud !== US && !lk()) { toast('اعمل رقم سري الأول، عشان تفتح بيه لو البصمة ما اشتغلتش.'); return ACT.lockF(); }
+      if (await bioSet()) { render(); toast('البصمة اشتغلت'); } else toast('البصمة ما اتسجلتش. جرّب تاني.');
+    },
+    bioOff: () => { localStorage.removeItem(BIO); render(); toast('البصمة اتلغت'); },
     payNow: d => payForm(d.k, d.id, Number(d.n), true),
     gapV: () => {
       const a = C.available(db), l = a.items.concat(a.cards), g = a.held - a.total;
@@ -710,8 +773,9 @@
     glocal: () => { try { localStorage.removeItem(GUEST); } catch { } hello = null; render(); },
     linkF: () => form({ title: 'اربط Google Sheet', ok: 'اربط', top: '<p class="mute" style="margin-bottom:12px">الأسهل: من جهاز مربوط، افتح الإعدادات، ودوس «اربط جهاز تاني»، والصق اللينك في الخانة الأولى بس.</p>', fields: [{ k: 'url', label: 'لينك الربط أو رابط Web app', req: 1, full: 1 }, { k: 'key', label: 'مفتاح الربط', full: 1, hint: 'لو حطيت رابط Web app. المفتاح من صفحة «الربط» في الشيت', show: v => !Sheet.find(v.url) && !/link=/.test(v.url) }], save: v => { if (asInvite(v.url)) return false; const x = Sheet.find(v.url) || { url: v.url, key: v.key }; if (!Sheet.valid(x)) C.fail(/^https:\/\/script\.google\.com/.test(v.url) ? 'راجع الرابط والمفتاح. الرابط آخره /exec، والمفتاح من صفحة «الربط» في الشيت.' : 'اللينك ناقص من أوله أو آخره. من الجهاز المربوط دوس زرار «انسخ الرابط»، والصقه هنا كله.'); return linkTo(x); } }),
     devLink: () => { const u = site() + '#link=' + Cloud.code(); open('اربط جهاز تاني', `<p>افتح الرابط ده على الجهاز التاني مرة واحدة، وهيتربط لوحده.</p><p class="note">الرابط فيه مفتاح بياناتك. ابعته لنفسك بس، وامسح الرسالة بعدها.</p><textarea id="cp" readonly style="margin-top:12px;direction:ltr">${esc(u)}</textarea><div class="act"><button class="pri" data-a="copy">انسخ الرابط</button></div>`); },
-    syncNow: async () => { if (sync === 'auth') return ACT.gresume(); await Cloud.sync(); if (sync === 'auth') return showSync(); render(); toast(sync === 'saved' ? 'كله متزامن' : 'المزامنة ما كملتش. اتأكد من الإنترنت.'); },
+    syncNow: async () => { if (sync === 'auth') return Cloud === US ? ACT.urelog() : ACT.gresume(); await Cloud.sync(); if (sync === 'auth') return showSync(); render(); toast(sync === 'saved' ? 'كله متزامن' : 'المزامنة ما كملتش. اتأكد من الإنترنت.'); },
     unlink: async () => {
+      if (Cloud === US) return logout();
       const p = Cloud.pending(), gd = Cloud === GD;
       if (!await ask(gd ? 'تسجّل خروج؟' : 'تفصل الشيت؟', (p ? 'فيه تعديلات لسه ما اتزامنتش. ' : '') + (gd ? 'بياناتك هتفضل على Drive بتاعك، وهتتشال من الجهاز ده' + (p ? ' ما عدا نسخة فيها التعديلات اللي ما وصلتش.' : '.') : 'بياناتك هتفضل في الشيت، وهتفضل نسخة منها على الجهاز ده من غير مزامنة.'), gd ? 'سجّل خروج' : 'افصل', true)) return;
       if (gd && !p) localStorage.removeItem(KEY); else localStorage.setItem(KEY, JSON.stringify(db));
@@ -722,9 +786,9 @@
     restore: () => $('#file').click(),
     lockF: () => {
       if (!(window.crypto && crypto.subtle)) return toast('القفل محتاج تفتح التطبيق من HTTPS أو من الملف نفسه.');
-      form({ title: 'قفل التطبيق', ok: 'فعّل القفل', top: '<p class="mute" style="margin-bottom:12px">لو نسيته، الحل الوحيد تمسح بيانات التطبيق وترجّع نسخة احتياطية.</p>', fields: [{ k: 'a', label: 'رقم سري (4 لـ 8 أرقام)', t: 'password', mode: 'numeric', req: 1, len: 8 }, { k: 'b', label: 'اكتبه تاني', t: 'password', mode: 'numeric', req: 1, len: 8 }], save: async v => { const a = C.digits(v.a); if (!/^\d{4,8}$/.test(a)) C.fail('الرقم السري لازم يكون من 4 لـ 8 أرقام.'); if (a !== C.digits(v.b)) C.fail('الرقمين مش زي بعض.'); const salt = C.uid() + C.uid(), h = await pin(a, salt); setLk({ salt, h }); render(); return 'القفل اشتغل'; } });
+      form({ title: 'قفل التطبيق', ok: 'فعّل القفل', top: '<p class="mute" style="margin-bottom:12px">لو نسيته، الحل الوحيد تمسح بيانات التطبيق وترجّع نسخة احتياطية.</p>', fields: [{ k: 'a', label: 'رقم سري (4 لـ 8 أرقام)', t: 'password', mode: 'numeric', req: 1, len: 8 }, { k: 'b', label: 'اكتبه تاني', t: 'password', mode: 'numeric', req: 1, len: 8 }], save: async v => { const a = C.digits(v.a); if (!/^\d{4,8}$/.test(a)) C.fail('الرقم السري لازم يكون من 4 لـ 8 أرقام.'); if (a !== C.digits(v.b)) C.fail('الرقمين مش زي بعض.'); const salt = C.uid() + C.uid(), h = await pin(a, salt); setLk({ salt, h }); render(); return bioOk && !bioOn() ? 'القفل اشتغل. تقدر تفعّل البصمة دلوقتي.' : 'القفل اشتغل'; } });
     },
-    lockOff: async () => { if (await ask('تلغي القفل؟', 'أي حد يفتح جهازك هيقدر يشوف بياناتك.', 'ألغِ القفل', true)) { setLk(null); render(); } },
+    lockOff: async () => { if (await ask('تلغي القفل؟', 'أي حد يفتح جهازك هيقدر يشوف بياناتك.', 'ألغِ القفل', true)) { setLk(null); localStorage.removeItem(BIO); render(); } },
     notif: async () => { await Notification.requestPermission(); render(); remind(); },
     wipe: () => form({ title: 'مسح كل البيانات', ok: 'امسح نهائياً', top: '<p class="bad" style="margin-bottom:12px">مفيش رجوع بعدها غير بنسخة احتياطية.</p>', fields: [{ k: 'w', label: 'اكتب كلمة: امسح', req: 1, full: 1 }], save: async v => { if (v.w !== 'امسح') C.fail('اكتب «امسح» للتأكيد.'); if (Cloud) { const b = C.blank(); await Cloud.replace(b); db = b; setTheme(); go('home'); return 'البيانات اتمسحت'; } try { [KEY, OLD, KEY + '_broken'].forEach(k => localStorage.removeItem(k)); } catch { } db = C.blank(); setTheme(); go('home'); return 'البيانات اتمسحت'; } })
   };
@@ -822,16 +886,85 @@
   async function pin(p, salt) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(p), 'PBKDF2', false, ['deriveBits']); const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 200000 }, k, 256); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
   const lk = () => { try { return JSON.parse(localStorage.getItem(LOCK)); } catch { return null; } }, setLk = v => v ? localStorage.setItem(LOCK, JSON.stringify(v)) : localStorage.removeItem(LOCK);
   let tries = 0;
+  const mustLock = () => !!lk() || bioOn() || Cloud === US && !!US;
+  const inNow = () => { try { sessionStorage.setItem(FRESH, '1'); } catch { } location.reload(); };
   function lockNow() {
-    if (!lk() || locked) return; locked = true; closeSheet(); if ($('#ask').open) $('#ask').close('n'); $('#view').innerHTML = $('#nav').innerHTML = '';
-    const L = $('#lock'); L.hidden = false; L.innerHTML = `<form><h1>أموالي مقفول</h1><input type="password" inputmode="numeric" maxlength="8" aria-label="الرقم السري" autocomplete="off"><p id="le" role="alert"></p><button class="pri" style="background:var(--free);color:#241634">افتح</button></form>`; $('input', L).focus();
+    if (!mustLock() || locked) return; locked = true; closeSheet(); if ($('#ask').open) $('#ask').close('n'); $('#view').innerHTML = $('#nav').innerHTML = '';
+    drawLock();
+  }
+  function drawLock(lost) {
+    const L = $('#lock'), us1 = Cloud === US && !!US, b = bioOn(); L.hidden = false;
+    const f = lost ? `<input class="pw" name="c" aria-label="كود الاسترجاع" placeholder="كود الاسترجاع" autocomplete="off" style="direction:ltr"><input class="pw" name="p" type="password" aria-label="الباسورد الجديد" placeholder="باسورد جديد" autocomplete="new-password">`
+      : us1 ? '<input class="pw" name="p" type="password" aria-label="الباسورد" placeholder="الباسورد" autocomplete="current-password">' : lk() ? '<input name="p" type="password" inputmode="numeric" maxlength="8" aria-label="الرقم السري" autocomplete="off">' : '';
+    L.innerHTML = `<form><img src="icons/logo.png" alt="" width="84" height="84"><h1>${us1 ? 'أهلاً ' + esc(US.cfg().name) : 'أموالي مقفول'}</h1>${b && !lost ? `<button type="button" class="fp" id="fp">${ic('finger')}افتح بالبصمة</button>${f ? '<p class="mute small">أو</p>' : ''}` : ''}${f}<p id="le" class="bad" role="alert"></p>${f ? `<button class="${b && !lost ? '' : 'pri'}" id="lb">${lost ? 'غيّر الباسورد وافتح' : 'افتح'}</button>` : ''}${us1 ? `<div class="row" style="justify-content:center"><button type="button" class="txt" id="ll">${lost ? 'ارجع' : 'نسيت الباسورد؟'}</button><button type="button" class="txt" id="lx">ادخل بحساب تاني</button></div>` : ''}</form>`;
+    const say = t => { const e = $('#le'); if (e) e.textContent = t; };
+    const done = () => { tries = 0; locked = false; L.hidden = true; L.innerHTML = ''; if (shut || db) render(); else gate('بنجيب بياناتك...'); if (db && !shut) entry(); if (Cloud) showSync(); flush(); };
+    const finger = async quiet => { if (await bioAsk()) { if (locked) done(); } else if (!quiet) say(f ? 'البصمة ما اتعرفتش. جرّب تاني، أو اكتب ' + (us1 ? 'الباسورد.' : 'الرقم السري.') : 'البصمة ما اتعرفتش. جرّب تاني.'); };
+    if (b && !lost) { $('#fp').onclick = () => finger(); if (!document.hidden) finger(true); } else if ($('input', L)) $('input', L).focus();
+    if (us1) { $('#ll').onclick = () => drawLock(!lost); $('#lx').onclick = () => logout(); }
     $('form', L).onsubmit = async e => {
-      e.preventDefault(); const i = $('input', L), b = $('button', L); b.disabled = true;
-      const good = await pin(C.digits(i.value), lk().salt) === lk().h;
-      if (good) { tries = 0; locked = false; L.hidden = true; L.innerHTML = ''; if (db) { render(); entry(); } flush(); return; }
-      tries++; i.value = ''; $('#le').textContent = 'الرقم غلط.' + (tries >= 5 ? ' استنى شوية وجرّب تاني.' : ''); setTimeout(() => { b.disabled = false; i.focus(); }, tries >= 5 ? 15000 : 400);
+      e.preventDefault(); const i = e.target.elements.p, x = $('#lb'); if (!i || !x || x.disabled || !i.value) return; x.disabled = true; say('');
+      let good = false, wait = tries >= 4 ? 15000 : 400;
+      try {
+        if (lost) { const w = US.strong(i.value, US.cfg().phone); if (w) C.fail(w); const n = await us(() => US.recover(US.cfg().phone, e.target.elements.c.value, i.value), 'الكود '); if (n.id !== US.cfg().id) C.fail('الحساب ده اتصفّر. ادخل من جديد.'); US.keep(n); return inNow(); }
+        good = us1 ? await US.right(i.value) : await pin(C.digits(i.value), lk().salt) === lk().h;
+      } catch (er) { say(er.user ? er.message : 'حصلت مشكلة. جرّب تاني.'); x.disabled = false; return; }
+      if (good) return done();
+      tries++; i.value = ''; say((us1 ? 'الباسورد غلط.' : 'الرقم غلط.') + (tries >= 5 ? ' استنى شوية وجرّب تاني.' : '')); setTimeout(() => { x.disabled = false; i.focus(); }, wait);
     };
   }
+  async function logout() {
+    if (!locked) await Cloud.sync();
+    const p = Cloud.pending();
+    if (!await ask('تسجّل خروج؟', (p ? '<b class="bad">فيه تعديلات لسه ما اتحفظتش أونلاين، وهتضيع.</b> استنى لحد ما النت يرجع لو محتاجها.<br>' : '') + 'بياناتك هتتشال من الجهاز ده، وهتلاقيها لما تدخل تاني برقمك والباسورد.', 'سجّل خروج', true)) return;
+    [BIO, KEY, LOCK, 'amwaly_nobio'].forEach(k => localStorage.removeItem(k)); await US.unlink(); location.reload();
+  }
+
+  /* الدخول برقم الموبايل */
+  let login = { step: 'phone', phone: '' };
+  /** أخطاء السيرفر بكلام مفهوم. what: إيه اللي ممكن يكون غلط */
+  async function us(f, what) { try { return await f(); } catch (e) { if (e.user) throw e; if (!e.code) console.error(e); C.fail((e.code === 'pass' ? what : '') + US.say(e)); } }
+  async function admin(op, x) { try { await Sheet.admin(op, x); } catch (e) { C.fail({ bad: 'محتاج تحدّث سكريبت الشيت الأول.', exists: 'الرقم ده مضاف وعامل باسورد بالفعل.', nouser: 'المستخدم ده اتحذف.' }[e.code] || Sheet.say(e)); } people = (await Sheet.admin('users')).users; }
+  const codeView = c => `<p>لو نسيت الباسورد، الكود ده <b>هو الحاجة الوحيدة</b> اللي بترجّع بياناتك. اكتبه في مكان آمن، أو صوّره. مش هيظهر تاني.</p><input id="cp" readonly class="code" value="${esc(c)}" aria-label="كود الاسترجاع"><div class="act"><button type="button" data-a="copy">انسخ الكود</button></div>`;
+  const hasMine = () => db && (db.txs.length || db.accounts.some(a => a.opening) || db.gams.length + db.plans.length + db.debts.length + db.bills.length + db.incomes.length);
+  function showLogin() {
+    const v = $('#view'), s = login.step, key = s + login.phone; if ($('#lf') && v.dataset.key === key && !login.err) return; v.dataset.key = key; $('#nav').innerHTML = '';
+    const eye = '<button type="button" class="txt" data-a="leye">أظهر أو اخفي الباسورد</button>', user = `<input type="text" name="u" autocomplete="username" value="${esc(login.phone)}" hidden>`, who = `<p class="mute">${esc(login.name ? 'أهلاً ' + login.name + '، ' : '')}<bdi>${esc(login.phone ? nice(login.phone) : '')}</bdi> <button type="button" class="txt" data-a="lstep" data-s="phone">غيّر الرقم</button></p>`;
+    const B = {
+      phone: ['ادخل برقم موبايلك', `<label for="lp">رقم الموبايل</label><input id="lp" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01012345678" value="${esc(login.phone ? nice(login.phone) : ls.get(PHONE) ? nice(ls.get(PHONE)) : '')}" style="direction:ltr;text-align:right">`, 'كمّل', ''],
+      make: ['اعمل باسورد', `${who}${user}<label for="l1">الباسورد</label><input id="l1" class="pw" name="a" type="password" autocomplete="new-password"><small class="mute">8 حروف أو أرقام على الأقل</small><label for="l2">اكتبه تاني</label><input id="l2" class="pw" name="b" type="password" autocomplete="new-password">${eye}`, 'سجّل الباسورد', ''],
+      pass: ['اكتب الباسورد', `${who}${user}<label for="l1">الباسورد</label><input id="l1" class="pw" name="a" type="password" autocomplete="current-password">${eye}`, 'ادخل', '<button type="button" class="txt" data-a="lstep" data-s="lost">نسيت الباسورد؟</button>'],
+      lost: ['رجّع حسابك', `${who}${user}<label for="l0">كود الاسترجاع</label><input id="l0" name="c" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" style="direction:ltr"><small class="mute">الكود اللي ظهر لك لما عملت الباسورد. لو ضاع، كلّم صاحب التطبيق يصفّر الحساب، بس بياناتك هتتمسح.</small><label for="l1">باسورد جديد</label><input id="l1" class="pw" name="a" type="password" autocomplete="new-password">${eye}`, 'غيّر الباسورد وادخل', '<button type="button" class="txt" data-a="lstep" data-s="pass">ارجع</button>'],
+      code: ['احفظ كود الاسترجاع', codeView(login.code || ''), '', '<button type="button" class="pri" data-a="lgo">حفظته، كمّل</button>'],
+      bio: ['تدخل بالبصمة المرة الجاية؟', '<p>بدل ما تكتب الباسورد كل مرة، افتح التطبيق على الجهاز ده ببصمتك. الباسورد هيفضل شغال برضه.</p>', '', '<button type="button" class="pri" data-a="lbio">فعّل البصمة</button><button type="button" data-a="lskip">مش دلوقتي</button>']
+    }[s];
+    v.innerHTML = `<form id="lf" class="login box" novalidate><img src="icons/logo.png" alt="" width="96" height="96"><h1>${B[0]}</h1>${B[1]}<p class="bad" id="lerr" role="alert">${esc(login.err || '')}</p><div class="act">${B[2] ? `<button class="pri">${B[2]}</button>` : ''}${B[3]}</div>${s === 'phone' ? '<div class="other"><button type="button" class="txt" data-a="lown">أنا صاحب التطبيق</button>' + (Native ? '' : '<button type="button" class="txt" data-a="invP">عندي دعوة جوجل</button>') + '<a href="privacy.html">الخصوصية</a></div>' : ''}</form>`; login.err = '';
+    const i = $('#lf input:not([hidden]):not([readonly])'); if (i && (s !== 'phone' || !Native)) i.focus({ preventScroll: true });
+  }
+  async function loginGo(f) {
+    const e = f.elements, b = $('.pri', f), s = login.step, err = m => { $('#lerr').textContent = m; }; if (b.disabled) return; b.disabled = true; const t = b.textContent; b.textContent = 'لحظة...'; err('');
+    try {
+      if (s === 'phone') {
+        const phone = C.phone(e.phone.value); if (!phone) C.fail('الرقم مش صحيح. مثال: 01012345678');
+        const r = await us(() => US.begin(phone), ''); login = { step: r.state === 'new' ? 'make' : 'pass', phone, name: r.name || '', salt: r.salt }; return render();
+      }
+      if (s === 'make') {
+        const p = e.a.value, w = US.strong(p, login.phone); if (w) C.fail(w); if (p !== e.b.value) C.fail('الباسوردين مش زي بعض.');
+        const r = await us(() => US.create(login.phone, p), ''); login = { ...login, step: 'code', code: r.code, linked: false };
+        try { login.linked = await joinWith(r.cfg); } catch (x) { console.error(x); } if (!login.linked) login.salt = r.cfg.salt; return render();
+      }
+      if (s === 'lost') { const w = US.strong(e.a.value, login.phone); if (w) C.fail(w); }
+      const cfg = s === 'pass' ? await us(() => US.login(login.phone, e.a.value, login.salt), 'الباسورد ') : await us(() => US.recover(login.phone, e.c.value, e.a.value), 'الكود ');
+      await us(() => joinWith(cfg), ''); await afterLogin();
+    } catch (x) { if (!x.user) console.error(x); err(x.user ? x.message : 'حصلت مشكلة. جرّب تاني.'); } finally { if (document.contains(b)) { b.disabled = false; b.textContent = t; } }
+  }
+  /** يجهّز الجهاز بالحساب. لو الحساب جديد وعلى الجهاز بيانات، نسأل تتنقل ولا لأ */
+  async function joinWith(cfg) {
+    const r = await US.probe(cfg); let st = null;
+    if (!r.has) { st = C.blank(); if (hasMine() && await ask('تنقل البيانات اللي على الجهاز؟', 'فيه حسابات وحركات متسجلة على الجهاز ده. لو بتاعتك، هننقلها لحسابك.', 'انقلها')) st = db; }
+    await US.link(cfg, st); ls.set(PHONE, cfg.phone); [KEY, GUEST, LOCK, BIO].forEach(k => localStorage.removeItem(k)); return true;
+  }
+  async function afterLogin() { if (await bioCan() && !ls.get('amwaly_nobio')) { login = { ...login, step: 'bio' }; render(); } else inNow(); }
   let hid = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) hid = Date.now(); else { if (Date.now() - hid > 60000) lockNow(); if (db && !locked && !sheet.open) render(); } });
 
@@ -882,10 +1015,11 @@
   /* الأحداث */
   document.addEventListener('click', async e => {
     if (e.target === sheet) return closeSheet();
-    const b = e.target.closest('[data-a]'); if (!b || locked || (!db && !['restore', 'begin', 'again', 'relink', 'gresume'].includes(b.dataset.a))) return;
+    const b = e.target.closest('[data-a]'); if (!b || locked || (!db && !['restore', 'begin', 'again', 'relink', 'gresume', 'urelog', 'unlink', 'close'].includes(b.dataset.a))) return;
     try { await ACT[b.dataset.a](b.dataset); } catch (x) { if (!x.user) console.error(x); toast(x.user ? x.message : 'حصلت مشكلة. جرّب تاني.'); }
   });
   document.addEventListener('submit', e => {
+    if (e.target.id === 'lf') { e.preventDefault(); return loginGo(e.target); }
     if (e.target.id === 'quick') { e.preventDefault(); const v = e.target.q.value.trim(); v ? quick(v, true) : ACT.txF({}); }
     if (e.target.id === 'paste') {
       e.preventDefault(); const v = e.target.raw.value.trim(); if (!v) return toast('الصق نص الرسالة الأول.');
@@ -915,6 +1049,8 @@
   const gateSay = (e, me) => ({ invite: 'الدعوة دي مش شغالة. اطلب لينك جديد من صاحب التطبيق.', email: `الدعوة مش للإيميل ${me}. ادخل بالإيميل اللي اتبعت لك مع الدعوة.`, key: 'الدعوات لسه مش متفعّلة عند صاحب التطبيق.', net: 'مقدرناش نتأكد من الدعوة. اتأكد من الإنترنت وجرّب تاني.' }[e.code] || 'مقدرناش نتأكد من الدعوة. جرّب تاني بعد شوية.');
   /** الموقع بدعوة: اللي مش صاحبه ولا مدعو بيشوف الصفحة دي بس */
   function showShut() {
+    if (shut === 'no' && US && US.enabled) return showLogin();
+    if (Cloud === US && US) return gate('صاحب التطبيق وقف الحساب ده.', `<section class="sec box"><p>لو ده بالغلط، كلّمه يرجّعه. تقدر تحفظ نسخة من بياناتك اللي على الجهاز.</p><div class="act">${db ? '<button class="pri" data-a="backup">احفظ نسخة من بياناتي</button>' : ''}<button data-a="again">جرّب تاني</button><button class="del" data-a="unlink">سجّل خروج</button></div></section>`);
     const has = db && (db.txs.length || db.accounts.some(a => a.opening));
     gate(shut === 'off' ? 'صاحب التطبيق وقف الدعوة دي.' : 'التطبيق ده بدعوة بس.', `<section class="sec box"><p>${shut === 'off' ? 'بياناتك لسه موجودة في شيت «أموالي» على Drive بتاعك، وتقدر تحفظ نسخة منها.' : 'لو عندك دعوة، افتح اللينك اللي وصلك، أو الصقه هنا.'}</p><div class="act">${shut === 'off' ? '' : '<button class="pri" data-a="invP">عندي دعوة</button>'}${has ? '<button data-a="backup">احفظ نسخة من بياناتي</button>' : ''}<button data-a="linkF">أنا صاحب التطبيق</button></div></section>`);
   }
@@ -927,11 +1063,13 @@
   ACT.relink = async () => { if (await ask('تغيّر الربط؟', 'هنفصل الجهاز ده عن الشيت، وبعدها تربطه من الإعدادات. البيانات اللي في الشيت مش هتتأثر.', 'افصل')) { await Cloud.unlink(); location.reload(); } };
   ACT.begin = async () => { const b = C.blank(); await Cloud.replace(b); };
   // رابط "اربط جهاز تاني": نشيل المفتاح من شريط العنوان فوراً
-  const iv = /^#invite=([\w-]+)$/.exec(location.hash), lm = /^#link=([\w-]+)$/.exec(location.hash); if (lm || iv) history.replaceState(null, '', location.pathname + location.search);
+  const iv = /^#invite=([\w-]+)$/.exec(location.hash), lm = /^#link=([\w-]+)$/.exec(location.hash), pm = /^#phone=(\d{8,15})$/.exec(location.hash); if (lm || iv || pm) history.replaceState(null, '', location.pathname + location.search);
   if (!Native && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => { });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+  let fresh = false; try { fresh = sessionStorage.getItem(FRESH) === '1'; sessionStorage.removeItem(FRESH); } catch { }
+  bioCan().then(v => { bioOk = v; if (v && page === 'set' && db && !locked && !sheet.open) render(); });
   if (Cloud) {
-    setTheme(); if (lk()) lockNow(); else gate('بنجيب بياناتك من الشيت...'); if (Cloud === GD) { GD.prepare(); if (only) { if (!ls.get(PASS)) shut = 'no'; checkPass(); } }
+    setTheme(); if (US) US.onOff = () => { if (Cloud === US && shut !== 'off') { shut = 'off'; closeSheet(); if (!locked) render(); } }; if (mustLock() && !fresh) lockNow(); else gate('بنجيب بياناتك...'); if (Cloud === GD) { GD.prepare(); if (only) { if (!ls.get(PASS)) shut = 'no'; checkPass(); } }
     Cloud.start({
       onState(st) {
         if (!st) { if (!db) gate('الشيت مربوط بس لسه فاضي.', '<div class="act"><button class="pri" data-a="begin">ابدأ</button><button data-a="restore">عندي نسخة احتياطية</button><input type="file" id="file" accept=".json,application/json" hidden></div>' + back2); return; }
@@ -939,9 +1077,9 @@
         db = st; setTheme(); render(); if (first) { remind(); entry(); flush(); }
       },
       onStatus(x) { sync = x; showSync(); },
-      onFail(m, k) { if (!db) gate(m, k === 'auth' ? '<div class="act"><button class="pri" data-a="gresume">كمّل بجوجل</button></div>' : back2); else toast(m); }
+      onFail(m, k) { if (shut === 'off') return; if (!db) gate(m, k === 'auth' ? (Cloud === US ? '<div class="act"><button class="pri" data-a="urelog">ادخل</button><button data-a="unlink">سجّل خروج</button></div>' : '<div class="act"><button class="pri" data-a="gresume">كمّل بجوجل</button></div>') : Cloud === US ? '<div class="act"><button class="pri" data-a="again">جرّب تاني</button><button data-a="unlink">سجّل خروج</button></div>' : back2); else toast(m); }
     });
-    if (lm || iv) toast('الجهاز ده مربوط بالفعل.');
+    if (lm || iv || pm && !(Cloud === US && US.cfg().phone === pm[1])) toast('الجهاز ده مربوط بحساب بالفعل.');
     return;
   }
   load(); setTheme();
@@ -949,7 +1087,9 @@
   if (iv) { hello = C.inviteRead(iv[1]); if (hello) ls.set(GUEST, JSON.stringify(hello)); else setTimeout(() => toast('لينك الدعوة ناقص. انسخه كله من الرسالة.'), 300); }
   else try { hello = JSON.parse(localStorage.getItem(GUEST)); } catch { }
   if (Native) hello = null; else if (GD && hello) GD.prepare();
-  if (only) shut = 'no';
-  if (lk()) lockNow(); else { render(); remind(); entry(); flush(); }
+  // تطبيق الأندرويد من غير بيانات: يبدأ من صفحة الدخول
+  if (only || Native && US && US.enabled && (!hasMine() || ls.get(PHONE))) shut = 'no';
+  if (pm) { login.phone = pm[1]; hello = null; }
+  if (mustLock() && !fresh) lockNow(); else { render(); remind(); entry(); flush(); }
   if (lm && window.Sheet) { const x = Sheet.decode(lm[1]); if (x) pair(x); else toast('رابط الربط ناقص. انسخه تاني من الجهاز الأول.'); }
 })();

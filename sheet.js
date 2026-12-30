@@ -110,6 +110,8 @@
       },
       async unlink() { dead = true; clearTimeout(timer); await idb('readwrite', s => s.delete(tp.name)).catch(() => { }); localStorage.removeItem(OUT); localStorage.removeItem(CFG); },
       pending: () => dirty.size,
+      /** تغيير بيانات الدخول على الجهاز من غير ما التعديلات المستنية تضيع */
+      keep(c) { cfg = c; localStorage.setItem(CFG, JSON.stringify(c)); },
       async start(h) {
         H = h; try { dirty = new Map(get(OUT) || []); } catch { dirty = new Map(); }
         const c = await idb('readonly', s => s.get(tp.name)).catch(() => null);
@@ -149,6 +151,8 @@
     }
     const say = e => ({ key: 'مفتاح الربط غلط. انسخه تاني من صفحة «الربط» في الشيت.', net: 'مقدرناش نوصل للشيت. اتأكد من الإنترنت، وإن الـDeployment معمول Who has access: Anyone.', reply: 'الرابط رد بحاجة غير متوقعة. اتأكد إنه رابط Web app وآخره /exec، وإن الوصول Anyone.', busy: 'الشيت مشغول دلوقتي. جرّب بعد شوية.', server: 'حصل خطأ في الشيت: ' + (e.message || '') }[e.code] || 'الربط ما نجحش. راجع الخطوات.');
     const E = engine(win, { name: 'amwaly_sheet', id: c => c.url, valid: okCfg, say, sync: (c, b) => call(c, { op: 'sync', since: b.since, ops: b.ops }), replace: (c, b) => call(c, { op: 'replace', ...b }), tables: (c, t) => call(c, { op: 'tables', tables: t }) });
+    /** إدارة المستخدمين، للأدمن بس */
+    E.admin = (op, x) => call(E.cfg(), { op, ...x });
     E.joined = () => call(E.cfg(), { op: 'joined' }).then(r => r.joined);
     /** المدعو بيسأل: الدعوة دي ليا وشغالة؟ */
     E.invite = (url, code, email) => call({ url, key: '' }, { op: 'invite', code, email });

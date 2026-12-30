@@ -37,12 +37,15 @@ function doPost(e) {
   let q;
   try { q = JSON.parse(e.postData.contents); } catch (x) { return out_({ error: 'bad' }); }
   if (q && q.op === 'invite') return out_(invite_(q)); // للمدعوين: من غير مفتاح، ومش بيرجّع أي بيانات
+  const user = q && Object.prototype.hasOwnProperty.call(USER_OPS, String(q.op)) ? USER_OPS[q.op] : null; // المستخدمين: برقم الموبايل، من غير مفتاح الشيت
   const key = PropertiesService.getScriptProperties().getProperty('KEY');
-  if (!key || !q || q.key !== key) return out_({ error: 'key' });
+  if (!user && (!key || !q || q.key !== key)) return out_({ error: 'key' });
   const lock = LockService.getScriptLock(); // جهاز واحد بس يكتب في اللحظة
   if (!lock.tryLock(20000)) return out_({ error: 'busy' });
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (user) return out_(user(ss, q));
+    if (String(q.op).indexOf('user') === 0) return out_(users_(ss, q));
     if (q.op === 'sync') return out_(sync_(ss, q));
     if (q.op === 'replace') return out_(replace_(ss, q));
     if (q.op === 'joined') return out_({ ok: true, joined: joined_() });
@@ -87,10 +90,11 @@ function out_(o) {
 }
 
 /** كل صف: المعرف، البيانات (فاضية = محذوف)، رقم التعديل */
-function data_(ss) {
-  let s = ss.getSheetByName(DATA);
+function data_(ss, name) {
+  name = name || DATA;
+  let s = ss.getSheetByName(name);
   if (!s) {
-    s = ss.insertSheet(DATA);
+    s = ss.insertSheet(name);
     s.getRange('A:B').setNumberFormat('@');
     s.getRange(1, 1, 1, 3).setValues([['id', 'json', 'rev']]);
     s.setFrozenRows(1);
@@ -120,8 +124,8 @@ function append_(s, rows) {
   s.getRange(from, 1, rows.length, 3).setValues(rows);
 }
 
-function sync_(ss, q) {
-  const s = data_(ss), d = read_(s), epoch = epoch_(d);
+function sync_(ss, q, name) {
+  const s = data_(ss, name), d = read_(s), epoch = epoch_(d);
   // تعديل جاي من جهاز لسه على نسخة قديمة (قبل استرجاع أو مسح) بنتجاهله
   const ops = (q.ops || []).filter(o => epoch && String(o[0]).indexOf(epoch + '~') === 0);
   const since = Number(q.since) || 0, full = since > d.rev || !since;
@@ -144,8 +148,8 @@ function sync_(ss, q) {
 }
 
 /** استبدال كل البيانات: الجديد يتكتب الأول، وبعده root يتحول عليه، والقديم يتمسح في الآخر */
-function replace_(ss, q) {
-  const s = data_(ss), d = read_(s), rev = d.rev + 1, epoch = String(q.epoch || '');
+function replace_(ss, q, name) {
+  const s = data_(ss, name), d = read_(s), rev = d.rev + 1, epoch = String(q.epoch || '');
   if (!/^\w{4,60}$/.test(epoch) || !Array.isArray(q.docs)) return { error: 'bad' };
   if (q.onlyIfEmpty && epoch_(d)) return { error: 'exists' };
   const rows = q.docs.map(o => [String(o[0]), String(o[1]), rev]);
@@ -173,4 +177,117 @@ function tables_(ss, q) {
     s.setRightToLeft(true);
   });
   return { ok: true };
+}
+
+/* ---------- المستخدمين: رقم موبايل وباسورد ----------
+   الباسورد نفسه عمره ما بيوصل هنا. الجهاز بيبعت بصمة منه، وإحنا بنحفظ بصمة البصمة.
+   وبيانات كل مستخدم بتوصل متشفرة بمفتاح عنده هو، في صفحة لوحدها اسمها u_... */
+const TRIES = 5, WAIT = 15 * 60000, OPEN_DAYS = 7, STAY_DAYS = 120;
+const HEX = /^[0-9a-f]{64}$/, B64 = /^[A-Za-z0-9+\/=]{20,400}$/;
+
+const USER_OPS = {
+  /** الرقم ده مضاف؟ وعمل باسورد ولا لسه؟ */
+  ustart: (ss, q) => {
+    const c = CacheService.getScriptCache(), n = Number(c.get('asks')) || 0;
+    if (n > 200) return { error: 'slow' }; // حد بيجرب أرقام كتير
+    c.put('asks', String(n + 1), 600);
+    const u = user_(q.phone); if (!u) return { error: 'nouser' };
+    if (u.off) return { error: 'off' };
+    if (u.auth) return { ok: true, state: 'active', salt: u.salt };
+    return Date.now() > u.until ? { error: 'late' } : { ok: true, state: 'new', name: u.name };
+  },
+  ucreate: (ss, q) => {
+    const u = user_(q.phone); if (!u) return { error: 'nouser' };
+    if (u.off) return { error: 'off' }; if (u.auth) return { error: 'exists' }; if (Date.now() > u.until) return { error: 'late' };
+    if (!creds_(u, q) || !recover_(u, q)) return { error: 'bad' };
+    u.joined = new Date().toISOString(); u.fails = 0; u.tokens = [];
+    return enter_(u);
+  },
+  ulogin: (ss, q) => {
+    const u = user_(q.phone); if (!u || !u.auth) return { error: 'nouser' };
+    return check_(u, u.auth, q.auth) || enter_(u);
+  },
+  /** نسي الباسورد: كود الاسترجاع بيرجّع المفتاح المتشفر، والجهاز يفكه ويبعت باسورد جديد */
+  urecover: (ss, q) => {
+    const u = user_(q.phone); if (!u || !u.auth) return { error: 'nouser' };
+    const no = check_(u, u.rauth, q.rauth); if (no) return no;
+    if (!q.auth) return { ok: true, rwrap: u.rwrap };
+    if (!creds_(u, q)) return { error: 'bad' };
+    u.tokens = []; return enter_(u);
+  },
+  /** تغيير الباسورد أو كود الاسترجاع، والباسورد الحالي مطلوب */
+  uset: (ss, q) => {
+    const u = user_(q.phone), no = member_(u, q) || check_(u, u.auth, q.old); if (no) return no;
+    if (q.auth) { if (!creds_(u, q)) return { error: 'bad' }; u.tokens = u.tokens.filter(t => t.h === sha_(q.token)); } // باقي الأجهزة تدخل من جديد
+    else if (!recover_(u, q)) return { error: 'bad' };
+    put_(u); return { ok: true };
+  },
+  usync: (ss, q) => {
+    const u = user_(q.phone), no = member_(u, q); if (no) return no;
+    const day = Math.floor(Date.now() / 86400000), t = u.tokens.find(x => x.h === sha_(q.token));
+    if (t.d !== day || u.seen !== day) { t.d = u.seen = day; put_(u); }
+    return sync_(ss, q, 'u_' + u.id);
+  },
+  ureplace: (ss, q) => { const u = user_(q.phone); return member_(u, q) || replace_(ss, q, 'u_' + u.id); },
+  uout: (ss, q) => { const u = user_(q.phone); if (!member_(u, q)) { u.tokens = u.tokens.filter(t => t.h !== sha_(q.token)); put_(u); } return { ok: true }; }
+};
+
+/** الأدمن بس (بمفتاح الشيت): إضافة وإيقاف وحذف. مفيش طريقة يشوف بيها بيانات حد */
+function users_(ss, q) {
+  const p = PropertiesService.getScriptProperties();
+  const drop = id => { const s = ss.getSheetByName('u_' + id); if (s) ss.deleteSheet(s); };
+  if (q.op === 'users') {
+    const all = p.getProperties();
+    return { ok: true, users: Object.keys(all).filter(k => k.indexOf('U_') === 0).map(k => JSON.parse(all[k])).sort((a, b) => a.at < b.at ? 1 : -1)
+      .map(u => ({ phone: u.phone, name: u.name, at: u.at, off: !!u.off, joined: u.joined || '', seen: u.seen ? new Date(u.seen * 86400000).toISOString().slice(0, 10) : '', late: !u.auth && Date.now() > u.until })) };
+  }
+  let u = user_(q.phone);
+  if (q.op === 'userAdd') {
+    const name = String(q.name || '').trim().slice(0, 40);
+    if (!/^[1-9]\d{7,14}$/.test(String(q.phone)) || !name) return { error: 'bad' };
+    if (u && u.auth) return { error: 'exists' };
+    u = u || { id: Utilities.getUuid().replace(/-/g, '').slice(0, 16), phone: String(q.phone), at: new Date().toISOString() };
+    u.name = name; u.off = false; u.until = Date.now() + OPEN_DAYS * 86400000;
+    put_(u); return { ok: true };
+  }
+  if (!u) return { error: 'nouser' };
+  if (q.op === 'userOff') { u.off = !!q.off; put_(u); return { ok: true }; }
+  if (q.op === 'userReset') { drop(u.id); put_({ id: Utilities.getUuid().replace(/-/g, '').slice(0, 16), phone: u.phone, name: u.name, at: u.at, until: Date.now() + OPEN_DAYS * 86400000 }); return { ok: true }; }
+  if (q.op === 'userDel') { drop(u.id); p.deleteProperty('U_' + u.phone); return { ok: true }; }
+  return { error: 'bad' };
+}
+
+function user_(phone) {
+  if (!/^[1-9]\d{7,14}$/.test(String(phone))) return null;
+  const s = PropertiesService.getScriptProperties().getProperty('U_' + phone);
+  return s ? JSON.parse(s) : null;
+}
+function put_(u) { PropertiesService.getScriptProperties().setProperty('U_' + u.phone, JSON.stringify(u)); }
+function sha_(s) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s)).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join(''); }
+function creds_(u, q) {
+  if (!HEX.test(q.auth) || !/^\w{16,64}$/.test(q.salt) || !B64.test(q.wrap)) return false;
+  u.salt = q.salt; u.auth = sha_(q.auth); u.wrap = q.wrap; u.fails = 0; return true;
+}
+function recover_(u, q) {
+  if (!HEX.test(q.rauth) || !B64.test(q.rwrap)) return false;
+  u.rauth = sha_(q.rauth); u.rwrap = q.rwrap; return true;
+}
+/** null لو صح. بعد 5 محاولات غلط الدخول بيقف ربع ساعة */
+function check_(u, want, got) {
+  if (u.off) return { error: 'off' };
+  if (u.stop && Date.now() < u.stop) return { error: 'wait', mins: Math.ceil((u.stop - Date.now()) / 60000) };
+  if (HEX.test(got) && sha_(got) === want) { if (u.fails || u.stop) { u.fails = 0; u.stop = 0; put_(u); } return null; }
+  u.fails = (u.fails || 0) + 1; if (u.fails >= TRIES) { u.fails = 0; u.stop = Date.now() + WAIT; }
+  put_(u); return u.stop && Date.now() < u.stop ? { error: 'wait', mins: Math.ceil(WAIT / 60000) } : { error: 'pass', left: TRIES - u.fails };
+}
+function enter_(u) {
+  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''), day = Math.floor(Date.now() / 86400000);
+  u.tokens = (u.tokens || []).filter(t => day - t.d < STAY_DAYS).slice(-7).concat({ h: sha_(token), d: day }); u.seen = day; put_(u);
+  return { ok: true, token: token, id: u.id, name: u.name, wrap: u.wrap };
+}
+function member_(u, q) {
+  if (!u) return { error: 'session' };
+  if (u.off) return { error: 'off' };
+  const h = sha_(q.token || ''), day = Math.floor(Date.now() / 86400000);
+  return (u.tokens || []).some(t => t.h === h && day - t.d < STAY_DAYS) ? null : { error: 'session' };
 }
